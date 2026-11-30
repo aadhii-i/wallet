@@ -93,8 +93,8 @@ describe('buildReceiptPdf', () => {
     expect(shown).toContain('2-of-3');
     expect(text).toContain(`/URI (https://sepolia.etherscan.io/tx/${hash})`);
     expect(text).toContain('/Subtype /Link');
-    expect(RECEIPT_TITLE).toBe('QD Wallet — Sepolia Transaction Receipt');
-    expect(text).toContain('QD Wallet \\227 Sepolia Transaction Receipt'); // em dash in WinAnsi
+    expect(RECEIPT_TITLE).toBe('Chamelo — Sepolia Transaction Receipt');
+    expect(text).toContain('Chamelo \\227 Sepolia Transaction Receipt'); // em dash in WinAnsi
     const disclaimerStart = RECEIPT_DISCLAIMER.slice(0, 40);
     expect(shown.replace(/\s+/g, ' ')).toContain(disclaimerStart);
     expect(shown).not.toMatch(/official Etherscan/i);

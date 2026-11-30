@@ -297,7 +297,7 @@ test(signingScenario, async ({ browser }) => {
   const gas = adhil.getByLabel('Gas Service Account', { exact: true });
   await gas.getByRole('button', { name: 'Fund / Recharge account' }).click();
   const sheet = adhil.getByRole('dialog');
-  await expect(sheet.getByText(/Send (Sepolia)?ETH to this address to fund QD Wallet’s gas service account\. This account pays blockchain execution fees for shared-wallet transactions\./)).toBeVisible();
+  await expect(sheet.getByText(/Send (Sepolia)?ETH to this address to fund Chamelo’s gas service account\. This account pays blockchain execution fees for shared-wallet transactions\./)).toBeVisible();
   await expect(sheet.getByRole('img', { name: new RegExp(`QR code for ${RELAYER}`, 'i') })).toBeVisible();
   await expect(sheet.getByLabel('Funding address', { exact: true })).toHaveText(new RegExp(`^${RELAYER}$`, 'i'));
 

@@ -73,7 +73,7 @@ test.describe('onboarding → receive → send', () => {
     });
 
     await page.goto('/');
-    await expect(page.getByRole('heading', { name: 'Welcome to QD Wallet' })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'A multi-chain wallet. Built to adapt.' })).toBeVisible();
     await page.getByRole('link', { name: 'Create a new wallet' }).click();
 
     // Security explainer
@@ -300,7 +300,7 @@ test.describe('full stack through wallet-api', () => {
     await page.getByRole('button', { name: 'Done' }).click();
     await page.getByRole('button', { name: 'Wallet menu' }).click();
     await page.getByRole('menuitem', { name: 'Security & privacy' }).click();
-    // Exact: the page also carries the subtitle "Unlocks QD Wallet on this device."
+    // Exact: the page also carries the subtitle "Unlocks Chamelo on this device."
     await expect(page.getByText('This device', { exact: true })).toBeVisible({ timeout: 15_000 });
     await expect(page.getByText('New device registered')).toBeVisible();
   });

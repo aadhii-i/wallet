@@ -70,3 +70,6 @@ records the later provider and personal Hedera extension, its evidence and the
 
 The [wallet usability milestone](../changes/2026-11-30-wallet-usability-and-recovery-guards.md)
 records the customer-review fixes and conservative removal protections.
+
+The [Chamelo welcome milestone](../changes/2026-11-30-chamelo-welcome.md) records
+the approved display name, chameleon visual identity and responsive landing page.

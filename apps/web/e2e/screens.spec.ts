@@ -11,7 +11,7 @@ for (const scheme of ['dark', 'light'] as const) {
     await page.emulateMedia({ colorScheme: scheme });
     const shot = (name: string) => page.screenshot({ path: `test-results/screens/${info.project.name}-${scheme}-${name}.png` });
     await page.goto('/onboarding');
-    await expect(page.getByRole('heading', { name: 'Welcome to QD Wallet' })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'A multi-chain wallet. Built to adapt.' })).toBeVisible();
     await shot('01-welcome');
     await page.getByRole('link', { name: 'I have a recovery phrase' }).click();
     await page.getByLabel('Word 1', { exact: true }).fill(MNEMONIC);

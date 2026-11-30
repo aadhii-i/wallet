@@ -15,7 +15,7 @@ import { stepVariants, t } from '@/components/ui/motion';
 const POINTS = [
   { icon: Lock, title: 'Protect your recovery phrase', body: '12 secret words restore your individual wallet keys. Anyone who has them can take funds controlled by those keys. Shared wallets additionally need signing-share backups and device recovery.' },
   { icon: EyeOff, title: 'Keep it offline and private', body: 'Write it down on paper. Never type it into a website, share it, or store it in screenshots or cloud notes.' },
-  { icon: ShieldAlert, title: 'We can’t recover it for you', body: 'QD Wallet never has your phrase. If you lose it and this device, your funds cannot be recovered.' },
+  { icon: ShieldAlert, title: 'We can’t recover it for you', body: 'Chamelo never has your phrase. If you lose it and this device, your funds cannot be recovered.' },
 ];
 
 export default function CreateWallet() {
@@ -68,7 +68,7 @@ export default function CreateWallet() {
             </ul>
             <label className="mt-6 flex cursor-pointer items-start gap-3 text-sm">
               <input type="checkbox" checked={understood} onChange={(e) => setUnderstood(e.target.checked)} className="mt-0.5 h-5 w-5 accent-[var(--qd-primary)]" />
-              I understand that QD Wallet cannot recover my recovery phrase.
+              I understand that Chamelo cannot recover my recovery phrase.
             </label>
             <div className="mt-auto pt-8">
               <Button block size="lg" disabled={!understood} onClick={() => setStep(2)}>
@@ -92,7 +92,7 @@ export default function CreateWallet() {
             }}
           >
             <h1 className="text-2xl font-bold">Create a password</h1>
-            <p className="mb-6 mt-1 text-muted">This unlocks QD Wallet on this device only. It can’t be used to recover your wallet.</p>
+            <p className="mb-6 mt-1 text-muted">This unlocks Chamelo on this device only. It can’t be used to recover your wallet.</p>
             <PasswordInput id="pw" label="New password" value={pw} onChange={setPw} autoFocus />
             <StrengthMeter password={pw} />
             <PasswordInput id="pw2" label="Confirm password" value={pw2} onChange={setPw2} error={mismatch ? 'Passwords don’t match' : null} />

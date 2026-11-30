@@ -77,7 +77,7 @@ export function RemoveWalletSheet({
         ) : safety.isError ? (
           <div role="alert" className="rounded-xl bg-warning-soft p-3 text-sm">
             <p>
-              Removal is blocked because recovery safety could not be verified. Connect to QD Wallet
+              Removal is blocked because recovery safety could not be verified. Connect to Chamelo
               services and retry.
             </p>
             <Button variant="secondary" className="mt-3" onClick={() => void safety.refetch()}>

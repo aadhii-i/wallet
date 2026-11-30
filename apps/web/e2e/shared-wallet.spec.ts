@@ -14,7 +14,7 @@ const WALLET_NAME = 'Family vault';
 /** Same steps as e2e/wallet.spec.ts: create a fresh local wallet and open it. */
 async function createLocalWallet(page: Page) {
   await page.goto('/');
-  await expect(page.getByRole('heading', { name: 'Welcome to QD Wallet' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'A multi-chain wallet. Built to adapt.' })).toBeVisible();
   await page.getByRole('link', { name: 'Create a new wallet' }).click();
 
   await page.getByLabel(/cannot recover my recovery phrase/).check();

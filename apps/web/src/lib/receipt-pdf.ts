@@ -38,12 +38,12 @@ export interface VerifiedReceipt {
   proposalId?: string;
 }
 
-export const RECEIPT_TITLE = 'QD Wallet — Sepolia Transaction Receipt';
+export const RECEIPT_TITLE = 'Chamelo — Sepolia Transaction Receipt';
 export const RECEIPT_DISCLAIMER =
   'This is an application-generated transaction summary. The canonical transaction record is maintained by the Sepolia blockchain and can be independently verified using Etherscan.';
 
 export function receiptTitle(networkName: string): string {
-  return /sepolia/i.test(networkName) ? RECEIPT_TITLE : `QD Wallet — ${networkName} Transaction Receipt`;
+  return /sepolia/i.test(networkName) ? RECEIPT_TITLE : `Chamelo — ${networkName} Transaction Receipt`;
 }
 
 export function receiptDisclaimer(networkName: string, explorerName: string): string {
@@ -133,7 +133,7 @@ export function buildReceiptPdf(r: VerifiedReceipt): Uint8Array {
   ops.push(`0.09 0.36 0.85 rg ${MARGIN} ${(y - 22).toFixed(2)} 26 26 re f`);
   ops.push(`BT /F2 13 Tf 1 1 1 rg ${(MARGIN + 5.5).toFixed(2)} ${(y - 14.5).toFixed(2)} Td (QD) Tj ET`);
   y -= 6;
-  text('QD Wallet', MARGIN + 36, 11, 'F2', '0.09 0.36 0.85');
+  text('Chamelo', MARGIN + 36, 11, 'F2', '0.09 0.36 0.85');
   y -= 16;
   text(receiptTitle(r.networkName), MARGIN + 36, 15, 'F2');
   y -= 8;
@@ -203,7 +203,7 @@ export function buildReceiptPdf(r: VerifiedReceipt): Uint8Array {
     objects[8] = `<< /Type /Annot /Subtype /Link /Rect [${x1.toFixed(2)} ${y1.toFixed(2)} ${x2.toFixed(2)} ${y2.toFixed(2)}] /Border [0 0 0] /A << /S /URI /URI ${pdfString(r.explorerUrl)} >> >>`;
   }
   const info = objects.length;
-  objects[info] = `<< /Title ${pdfString(receiptTitle(r.networkName))} /Producer (QD Wallet) /Subject ${pdfString(`Transaction ${r.txHash}`)} >>`;
+  objects[info] = `<< /Title ${pdfString(receiptTitle(r.networkName))} /Producer (Chamelo) /Subject ${pdfString(`Transaction ${r.txHash}`)} >>`;
 
   // Content is ASCII (non-ASCII is octal-escaped), so string length = byte length.
   let out = '%PDF-1.4\n%\xE2\xE3\xCF\xD3\n';

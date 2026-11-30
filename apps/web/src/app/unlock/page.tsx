@@ -1,5 +1,6 @@
 'use client';
 import { Suspense, useEffect, useState } from 'react';
+import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { motion } from 'motion/react';
 import { useVaultGate, refreshVaultStatus } from '@/lib/gate';
@@ -75,6 +76,7 @@ function Unlock() {
           <Logo size={56} withText={false} />
           <h1 className="mt-6 text-3xl font-bold">Welcome back</h1>
           <p className="mt-2 text-muted">Unlock to continue</p>
+          <Link href="/welcome" className="mt-4 text-xs text-subtle underline underline-offset-4 hover:text-primary">Explore Chamelo</Link>
         </div>
         <motion.div key={shake} animate={shake ? { x: [0, -6, 6, -4, 4, 0] } : {}} transition={{ duration: 0.35 }}>
           <PasswordInput id="unlock-pw" label="Password" value={pw} onChange={setPw} autoFocus autoComplete="current-password" error={error} />
@@ -88,7 +90,7 @@ function Unlock() {
         <button type="button" onClick={() => setResetOpen(true)} className="mx-auto mt-auto pt-10 text-sm font-medium text-primary hover:underline">
           Forgot password? Restore with recovery phrase
         </button>
-        {fails >= 3 && <p className="mt-2 text-center text-xs text-subtle">QD Wallet can’t reset your password. Your phrase restores individual wallet keys; shared signing has additional recovery requirements.</p>}
+        {fails >= 3 && <p className="mt-2 text-center text-xs text-subtle">Chamelo can’t reset your password. Your phrase restores individual wallet keys; shared signing has additional recovery requirements.</p>}
       </motion.form>
       <RemoveWalletSheet restore open={resetOpen} onOpenChange={setResetOpen} />
     </div>

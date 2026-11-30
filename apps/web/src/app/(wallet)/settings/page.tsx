@@ -86,7 +86,7 @@ export default function SettingsPage() {
       <details className="mb-6 rounded-2xl border border-line p-4">
         <summary className="cursor-pointer font-medium">Advanced network connections</summary>
         <p className="my-3 text-sm text-muted">
-          Default connections are managed by QD Wallet. A custom connection is available for
+          Default connections are managed by Chamelo. A custom connection is available for
           Ethereum-compatible networks only.
         </p>
         <Group title="Networks">
@@ -137,7 +137,7 @@ export default function SettingsPage() {
         <div id="gas-service" className="scroll-mt-20">
           <Group
             title="Shared EVM network fees"
-            hint="Shared-wallet transactions are submitted by QD Wallet’s gas service account, which pays the network fees. The shared smart account pays the transfer amounts."
+            hint="Shared-wallet transactions are submitted by Chamelo’s gas service account, which pays the network fees. The shared smart account pays the transfer amounts."
           >
             <GasServiceSection />
           </Group>
@@ -265,7 +265,7 @@ function RpcSheet({ networkId, onClose }: { networkId: string | null; onClose: (
             if (!network) return;
             setCustomRpc(network.id, null);
             void qc.invalidateQueries();
-            toast.info('Using QD Wallet RPC');
+            toast.info('Using Chamelo RPC');
             onClose();
           }}
         >

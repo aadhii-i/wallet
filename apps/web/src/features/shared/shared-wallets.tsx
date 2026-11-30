@@ -105,7 +105,7 @@ const WORKER_MESSAGES: Record<string, string> = {
   SIGNING_REFUSED: 'This device refused the signing request.',
   SIGNER_STATE_LOST: 'This device lost its signing state (page reloaded). The session was ended; retry signing.',
   PROTOCOL_ABORT: 'This device detected an invalid protocol message and stopped signing.',
-  BACKUP_INVALID: 'This file is not a QD Wallet share backup, or it is damaged.',
+  BACKUP_INVALID: 'This file is not a Chamelo share backup, or it is damaged.',
   BACKUP_WRONG_PASSWORD: 'Wrong password, or the file was modified.',
   BACKUP_WRONG_KEY: 'This backup does not belong to you for this wallet’s current key.',
   BACKUP_PASSWORD_REUSED: 'Use a backup password different from your wallet password.',

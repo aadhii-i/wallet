@@ -353,6 +353,32 @@ validation remain separate release work.
 **Next:** Complete the remaining recovery and release verification gates, then
 validate the simplified journeys with representative users on real devices.
 
+### 2026-11-30 — Chamelo identity and responsive welcome
+
+**Problem:** We needed a more recognisable introduction based on the owner's
+chameleon-themed reference, with a calmer palette than its vivid neon colours.
+
+**Delivered:** Chamelo display branding, an original chameleon mark, muted jade
+and lavender styling, laptop/phone illustrations, responsive navigation and
+working links into the existing create and recovery flows. Existing users can
+preview the introduction from unlock without deleting or unlocking their vault.
+
+**Contribution boundary:** Presentation and branding build on the team's existing
+wallet flows. Account derivation, storage formats and Adhil's shared-signing and
+membership design remain unchanged.
+
+**Validation:** 267 frontend tests passed, 3 existing skips; all 13 receipt tests
+passed after branding updates. Type checking, the 18-route build and browser
+checks at five widths passed, including locked-wallet return and onboarding
+links. No public transaction was submitted.
+
+**Limitations:** Responsive browser verification does not establish native Android
+support or production security. Shared recovery and live-network release gates
+remain open. See the [implementation record](../changes/2026-11-30-chamelo-welcome.md).
+
+**Next:** Review the presentation on real devices and continue the separate
+recovery and security release work.
+
 ## Entry format for subsequent milestones
 
 Use a dated heading and the same six fields: Problem, Delivered, Contribution
