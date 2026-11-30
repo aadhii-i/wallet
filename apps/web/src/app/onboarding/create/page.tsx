@@ -3,13 +3,14 @@ import { useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { AnimatePresence, motion } from 'motion/react';
 import { EyeOff, Lock, ShieldAlert } from 'lucide-react';
-import { checkPasswordStrength, makeAccountMeta } from '@qd/wallet-core';
+import { checkPasswordStrength, isRecoveryPasswordStrong, makeAccountMeta, normalizeRecoveryUsername } from '@qd/wallet-core';
 import { useVaultGate } from '@/lib/gate';
 import { useMeta, useSession, toast } from '@/lib/store';
-import { reportEvent } from '@/lib/sync';
+import { PasswordRecoveryError, enrolPasswordRecovery } from '@/lib/password-recovery';
+import { reportEvent, syncWithBackend } from '@/lib/sync';
 import { vault } from '@/lib/vault-client';
 import { Button } from '@/components/ui/button';
-import { OnboardingFrame, PasswordInput, StrengthMeter } from '@/features/onboarding/shared';
+import { OnboardingFrame, PasswordInput, StrengthMeter, TextInput } from '@/features/onboarding/shared';
 import { stepVariants, t } from '@/components/ui/motion';
 
 const POINTS = [
@@ -25,25 +26,45 @@ export default function CreateWallet() {
   const [understood, setUnderstood] = useState(false);
   const [pw, setPw] = useState('');
   const [pw2, setPw2] = useState('');
-  const [busy, setBusy] = useState(false);
+  const [busy, setBusy] = useState<string | null>(null);
+  const [username, setUsername] = useState('');
   const strength = checkPasswordStrength(pw);
   const mismatch = pw2.length > 0 && pw !== pw2;
+  // ADR 0025: an optional username turns on "Log in with password" on other devices.
+  const wantsLogin = username.trim().length > 0;
+  const recoveryName = wantsLogin ? normalizeRecoveryUsername(username) : undefined;
+  const usernameError = wantsLogin && !recoveryName ? 'Use 3–32 letters, digits, “.”, “_” or “-”.' : null;
+  const loginPasswordOk = !wantsLogin || isRecoveryPasswordStrong(pw);
+  const canCreate = strength.ok && pw === pw2 && !usernameError && loginPasswordOk;
 
   if (!ready) return null;
 
   const create = async () => {
-    setBusy(true);
+    setBusy('Creating your wallet…');
+    const password = pw;
     try {
-      const { address } = await vault.call('create', { password: pw, words: 12 });
+      const { address } = await vault.call('create', { password, words: 12 });
       useMeta.getState().reset();
       useMeta.getState().setAccounts([makeAccountMeta(0, address)]);
       useSession.getState().set({ status: 'unlocked', backedUp: false });
       void reportEvent('wallet_created');
-      router.replace('/onboarding/backup');
     } catch {
       toast.error('Couldn’t create wallet', 'Please try again.');
-      setBusy(false);
+      setBusy(null);
+      return;
     }
+    if (recoveryName) {
+      setBusy('Setting up password login…');
+      try {
+        await syncWithBackend(); // creates the account and enrols the recovery phrase
+        const name = await enrolPasswordRecovery(recoveryName, password);
+        toast.success('Password login is on', `On another device, choose “Log in with password” and use ${name}.`);
+      } catch (e) {
+        const why = e instanceof PasswordRecoveryError ? e.message : 'You are offline or the server is unavailable.';
+        toast.error('Password login not set up', `${why} You can set it up later in Settings → Recovery.`);
+      }
+    }
+    router.replace('/onboarding/backup');
   };
 
   return (
@@ -88,16 +109,29 @@ export default function CreateWallet() {
             className="flex flex-1 flex-col"
             onSubmit={(e) => {
               e.preventDefault();
-              if (strength.ok && pw === pw2) void create();
+              if (canCreate) void create();
             }}
           >
             <h1 className="text-2xl font-bold">Create a password</h1>
-            <p className="mb-6 mt-1 text-muted">This unlocks QD Wallet on this device only. It can’t be used to recover your wallet.</p>
+            <p className="mb-6 mt-1 text-muted">This unlocks QD Wallet on this device. Add a username to also log in with it on other devices.</p>
             <PasswordInput id="pw" label="New password" value={pw} onChange={setPw} autoFocus />
             <StrengthMeter password={pw} />
             <PasswordInput id="pw2" label="Confirm password" value={pw2} onChange={setPw2} error={mismatch ? 'Passwords don’t match' : null} />
+            <TextInput
+              id="username"
+              label="Username (optional)"
+              value={username}
+              onChange={setUsername}
+              error={usernameError ?? (wantsLogin && pw && !loginPasswordOk ? 'For password login, use at least 12 characters mixing letters, numbers and symbols.' : null)}
+              hint="Lets you log in on another device with this username and password. No email or personal details."
+            />
+            {wantsLogin && (
+              <p className="text-xs text-subtle">
+                Anyone who learns this username and password can restore your wallet, so choose a strong, unique password. Your recovery phrase still works too.
+              </p>
+            )}
             <div className="mt-auto pt-8">
-              <Button type="submit" block size="lg" disabled={!strength.ok || pw !== pw2} loading={busy} loadingText="Creating your wallet…">
+              <Button type="submit" block size="lg" disabled={!canCreate} loading={!!busy} loadingText={busy ?? undefined}>
                 Create wallet
               </Button>
             </div>

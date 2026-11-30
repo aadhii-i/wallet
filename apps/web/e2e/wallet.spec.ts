@@ -42,16 +42,34 @@ async function selectAnvil(page: Page) {
   await expect(page.getByRole('button', { name: /^Network: Localhost \(Anvil\)/ })).toBeVisible();
 }
 
+/**
+ * ADR 0025: importing a phrase that already has an account ends on "Your
+ * account is back" (the device joins that account); a new phrase ends on
+ * "Your wallet is ready". Either way, continue to the wallet.
+ */
+async function finishImport(page: Page) {
+  const ready = page.getByRole('heading', { name: 'Your wallet is ready' });
+  const back = page.getByRole('heading', { name: 'Your account is back' });
+  await expect(ready.or(back)).toBeVisible({ timeout: 30_000 });
+  if (await back.isVisible()) await page.getByRole('button', { name: 'Continue' }).click();
+  else await page.getByRole('button', { name: 'Open wallet' }).click();
+}
+
+/** The phrase route is behind "Log in with password" (ADR 0025 onboarding). */
+async function openPhraseImport(page: Page) {
+  await page.getByRole('link', { name: 'Log in with password' }).click();
+  await page.getByRole('link', { name: 'Forgot password? Use your recovery phrase' }).click();
+}
+
 async function restore(page: Page, phrase: string) {
   await page.goto('/onboarding');
-  await page.getByRole('link', { name: 'I have a recovery phrase' }).click();
+  await openPhraseImport(page);
   await page.getByLabel('Word 1', { exact: true }).fill(phrase);
   await page.getByRole('button', { name: 'Continue' }).click();
   await page.getByLabel('New password', { exact: true }).fill(PASSWORD);
   await page.getByLabel('Confirm password').fill(PASSWORD);
   await page.getByRole('button', { name: 'Import wallet' }).click();
-  await expect(page.getByRole('heading', { name: 'Your wallet is ready' })).toBeVisible({ timeout: 30_000 });
-  await page.getByRole('button', { name: 'Open wallet' }).click();
+  await finishImport(page);
 }
 
 async function unlock(page: Page) {
@@ -151,15 +169,14 @@ test.describe('onboarding → receive → send', () => {
 test.describe('import & unlock', () => {
   test('imports a phrase, discovers accounts, locks and unlocks', async ({ page }) => {
     await page.goto('/onboarding');
-    await page.getByRole('link', { name: 'I have a recovery phrase' }).click();
+    await openPhraseImport(page);
     await page.getByLabel('Word 1', { exact: true }).fill(ANVIL_MNEMONIC);
     await expect(page.getByLabel('Word 12')).toHaveValue('junk');
     await page.getByRole('button', { name: 'Continue' }).click();
     await page.getByLabel('New password', { exact: true }).fill(PASSWORD);
     await page.getByLabel('Confirm password').fill(PASSWORD);
     await page.getByRole('button', { name: 'Import wallet' }).click();
-    await expect(page.getByRole('heading', { name: 'Your wallet is ready' })).toBeVisible({ timeout: 30_000 });
-    await page.getByRole('button', { name: 'Open wallet' }).click();
+    await finishImport(page);
 
     await expect(page.getByRole('button', { name: /Account: Account 1/ })).toBeVisible();
     await page.getByRole('button', { name: /Account: Account 1/ }).click();
@@ -279,7 +296,8 @@ test.describe('full stack through wallet-api', () => {
     await page.getByLabel('New password', { exact: true }).fill(PASSWORD);
     await page.getByLabel('Confirm password').fill(PASSWORD);
     await page.getByRole('button', { name: 'Import wallet' }).click();
-    await page.getByRole('button', { name: 'Open wallet' }).click({ timeout: 30_000 });
+    // ADR 0025: a phrase that already has an account ends on "Your account is back".
+    await page.getByRole('button', { name: /^(Open wallet|Continue)$/ }).click({ timeout: 30_000 });
     await selectAnvil(page);
 
     // Balance comes through the authenticated proxy (no custom RPC configured) and is valued in USD.

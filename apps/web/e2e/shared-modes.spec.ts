@@ -21,7 +21,8 @@ async function restore(page: Page) {
   await page.getByLabel('New password', { exact: true }).fill(PASSWORD);
   await page.getByLabel('Confirm password', { exact: true }).fill(PASSWORD);
   await page.getByRole('button', { name: 'Import wallet', exact: true }).click();
-  await page.getByRole('button', { name: 'Open wallet', exact: true }).click();
+  // ADR 0025: a phrase that already has an account ends on "Your account is back".
+  await page.getByRole('button', { name: /^(Open wallet|Continue)$/ }).click({ timeout: 30_000 });
   await expect(page).toHaveURL(/\/home/);
   await expect(modeSwitch(page)).toBeVisible();
 }

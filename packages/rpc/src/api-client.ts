@@ -236,6 +236,38 @@ export class ApiClient {
     return this.json<RecoveryStatus>('GET', '/v1/recovery');
   }
 
+  // ---------- password recovery (ADR 0025, OPAQUE) ----------
+
+  passwordRegisterStart(username: string, registrationRequest: string): Promise<{ registrationResponse: string; serverIdentity: string }> {
+    return this.json('POST', '/v1/recovery/password/register/start', { username, registrationRequest });
+  }
+
+  passwordRegisterFinish(
+    username: string,
+    registrationRecord: string,
+    bundle: { version: number; nonce: string; ciphertext: string },
+  ): Promise<{ username: string; enabled: boolean }> {
+    return this.json('POST', '/v1/recovery/password/register/finish', { username, registrationRecord, bundle });
+  }
+
+  disablePasswordRecovery(): Promise<void> {
+    return this.json<void>('DELETE', '/v1/recovery/password');
+  }
+
+  /** Unauthenticated: a new device has no session yet. 429 LOCKED after too many attempts. */
+  passwordLoginStart(username: string, startLoginRequest: string): Promise<{ loginId: string; loginResponse: string; serverIdentity: string }> {
+    return this.json('POST', '/v1/recovery/password/login/start', { username, startLoginRequest }, { auth: false });
+  }
+
+  /** 401 INVALID_CREDENTIALS for a wrong password or unknown username alike. */
+  passwordLoginFinish(loginId: string, finishLoginRequest: string): Promise<{ grant: string }> {
+    return this.json('POST', '/v1/recovery/password/login/finish', { loginId, finishLoginRequest }, { auth: false });
+  }
+
+  passwordBundle(grant: string): Promise<{ version: number; nonce: string; ciphertext: string }> {
+    return this.json('POST', '/v1/recovery/password/bundle', { grant }, { auth: false });
+  }
+
   // ---------- escrows and seat re-link (ADR 0025) ----------
 
   /** Stores this participant's phrase-encrypted share for a key generation. */

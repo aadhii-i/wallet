@@ -727,6 +727,7 @@ function Participants({ wallet, onLeft }: { wallet: SharedWallet; onLeft: () => 
                 </span>
                 <span className="block text-xs text-subtle">
                   {p.role === 'owner' ? 'Owner' : 'Member'} · {p.status} · joined {fmtDate(p.joinedAt)}
+                  {p.deviceRelinkedAt && <> · recovered on a new device {fmtDate(p.deviceRelinkedAt)}</>}
                   {p.revokedAt ? ` · revoked ${fmtDate(p.revokedAt)}` : ''}
                 </span>
               </span>
