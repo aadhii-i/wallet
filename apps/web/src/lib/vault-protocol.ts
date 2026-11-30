@@ -221,6 +221,29 @@ export interface VaultOps {
   qdAutoShareBackup: { req: { walletId: string }; res: { file: string } };
   /** Decrypts a backup file, checks it is this participant's share of the wallet's current key, stores it. */
   qdRestoreShareBackup: { req: QdRestoreRequest; res: { fingerprint: string; partyIndex: number } };
+  // ---- account and shared-wallet recovery (ADR 0025) ----
+  /** The phrase-derived recovery public key (SPKI, base64url). Needs the wallet unlocked. */
+  recoveryPublicKey: { req: void; res: { spki: string } };
+  /**
+   * Signs a server recover challenge with the recovery key, only if `message` is exactly
+   * the expected recover message for this origin, challenge, device key and recovery key.
+   */
+  signRecoverChallenge: {
+    req: { message: string; origin: string; challengeId: string; nonce: string; deviceSpki: string };
+    res: { signature: string };
+  };
+  /** Signs the enrolment of the recovery key; the worker builds the message itself. */
+  signRecoveryEnrol: {
+    req: { origin: string; userId: string; deviceId: string; issuedAt: number };
+    res: { recoveryPublicKey: string; signature: string };
+  };
+  /** This participant's share for a wallet, encrypted under the phrase-derived escrow key. */
+  qdShareEscrow: { req: { walletId: string }; res: { escrow: string; keygenId: string; partyIndex: number } };
+  /** Restores this participant's share from an escrow, refused unless it matches `expected`. */
+  qdRestoreShareEscrow: {
+    req: { escrow: string; expected: QdRestoreRequest['expected'] };
+    res: { fingerprint: string; partyIndex: number };
+  };
   // Networked Threshold Raccoon signing. Results are public protocol values.
   qdAccountKey: { req: { walletId: string; derivationIndex: number }; res: QdAccountKey };
   qdSignRound: { req: QdSignRoundRequest; res: { payload: string } };
