@@ -236,6 +236,40 @@ export class ApiClient {
     return this.json<RecoveryStatus>('GET', '/v1/recovery');
   }
 
+  // ---------- escrows and seat re-link (ADR 0025) ----------
+
+  /** Stores this participant's phrase-encrypted share for a key generation. */
+  putShareEscrow(keygenId: string, body: { walletId: string; partyIndex: number; envelope: string }): Promise<void> {
+    return this.json<void>('PUT', `/v1/recovery/share-escrows/${encodeURIComponent(keygenId)}`, body);
+  }
+
+  shareEscrows(): Promise<{ escrows: { walletId: string; keygenId: string; partyIndex: number; envelope: string; updatedAt: string }[] }> {
+    return this.json('GET', '/v1/recovery/share-escrows');
+  }
+
+  /** Stores a phrase-encrypted native policy. */
+  putPolicyEscrow(chain: 'bitcoin' | 'hedera', policyId: string, body: { walletId?: string; envelope: string }): Promise<void> {
+    return this.json<void>('PUT', `/v1/recovery/policy-escrows/${chain}/${encodeURIComponent(policyId)}`, body);
+  }
+
+  policyEscrows(): Promise<{ escrows: { chain: 'bitcoin' | 'hedera'; policyId: string; walletId?: string; envelope: string; updatedAt: string }[] }> {
+    return this.json('GET', '/v1/recovery/policy-escrows');
+  }
+
+  /**
+   * Moves this user's shared-wallet seats to this device. `sign` returns the
+   * recovery key's signature over the re-link message (the vault worker builds it).
+   */
+  async relinkSeats(
+    sign: (p: { origin: string; userId: string; deviceId: string; deviceSpki: string; issuedAt: number }) => Promise<string>,
+  ): Promise<{ relinkedWallets: string[] }> {
+    const session = await this.ensureSession();
+    const issuedAt = Math.floor(Date.now() / 1000);
+    const deviceSpki = b64url(await this.opts.deviceKey.publicKeySpki());
+    const signature = await sign({ origin: this.opts.expectedOrigin, userId: session.userId, deviceId: session.deviceId, deviceSpki, issuedAt });
+    return this.json('POST', '/v1/shared-wallets/relink', { issuedAt, signature });
+  }
+
   private async tryRefresh(): Promise<Session | null> {
     let body: string | undefined;
     if (this.opts.clientType === 'mobile') {

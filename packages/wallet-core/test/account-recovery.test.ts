@@ -8,6 +8,7 @@ import {
   enrolMessage,
   hexToBytes,
   isExpectedRecoverMessage,
+  seatRelinkMessage,
   mnemonicToSeedBytes,
   signRecovery,
   spkiHash,
@@ -62,6 +63,13 @@ describe('account recovery keys (ADR 0025)', () => {
     const spki = hexToBytes(VECTOR_SPKI);
     expect(enrolMessage('https://qd.example', 'u-1', 'd-1', spki, 1700000000)).toBe(
       `QDWallet-RecoveryEnroll|v1|https://qd.example|u-1|d-1|${spkiHash(spki)}|1700000000`,
+    );
+  });
+
+  it('builds the seat re-link message the server verifies (sharedwallet.RelinkMessage)', () => {
+    const spki = hexToBytes(VECTOR_SPKI);
+    expect(seatRelinkMessage('https://qd.example', 'u-1', 'd-1', spki, 1700000000)).toBe(
+      `QDWallet-SeatRelink|v1|https://qd.example|u-1|d-1|${spkiHash(spki)}|1700000000`,
     );
   });
 

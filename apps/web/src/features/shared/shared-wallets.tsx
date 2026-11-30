@@ -20,6 +20,7 @@ import {
   type VoteDecision,
 } from '@qd/rpc';
 import { getApi } from '@/lib/api';
+import { backupEscrows } from '@/lib/recovery';
 import { VaultClientError, vault } from '@/lib/vault-client';
 import { parseShareBackup, type ShareBackupKey } from '@qd/wallet-core';
 import { backupFileName, downloadText } from './share-backup-file';
@@ -1682,6 +1683,8 @@ function KeySetup({ wallet }: { wallet: SharedWallet }) {
         }
       }
       await api.acknowledgeShare(wallet.id, env);
+      // ADR 0025: also escrow it under the recovery phrase, so a new device can restore it.
+      void backupEscrows();
     });
 
   const passwordGate = storeLocked && (

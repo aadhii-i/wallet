@@ -91,6 +91,17 @@ export function createHederaWorker(deps: Deps) {
   const scope = (id: string) => `v1|${deps.unlocked().keyring.evmAddress(0)}|${id}`;
   const stateKey = (id: string) => `state|${scope(id)}`;
   const policyKey = (id: string) => `policy|${scope(id)}`;
+  /** Every native policy pinned for this wallet on this device (ADR 0025 policy escrow). */
+  async function listPolicies(): Promise<H.HederaSharedPolicy[]> {
+    const prefix = `policy|${scope('')}`;
+    const out: H.HederaSharedPolicy[] = [];
+    for (const key of await kv.keys()) {
+      if (!key.startsWith(prefix)) continue;
+      const policy = await kv.get<H.HederaSharedPolicy>(key);
+      if (policy) out.push(policy);
+    }
+    return out;
+  }
   const load = async (id: string) => (await kv.get<HederaState>(stateKey(id))) ?? initial();
   function consume(id: string, message: string, confirmation: VaultOps['hSharedPin']['req']['confirmation']) {
     deps.unlocked().confirmations.consume(confirmation, { kind: 'hedera-shared', policyId: id, message });
@@ -166,6 +177,156 @@ export function createHederaWorker(deps: Deps) {
     if (p.approvalPolicyId !== p.policyId && state.accountId && state.accountId !== p.from)
       throw new Error('Target policy is already bound to another account');
     return state;
+  }
+  /**
+   * The plaintext of this policy's recovery backup: sealed under the wallet
+   * password by hSharedExport, or escrowed under the recovery phrase (ADR 0025).
+   * The caller wipes it.
+   */
+  async function exportPlain(policy: H.HederaSharedPolicy): Promise<{ policyId: string; plain: Uint8Array }> {
+    const m = await material(policy);
+    let bytes: Uint8Array | undefined, plain: Uint8Array | undefined; // plain is returned; the caller wipes it
+    try {
+      bytes = await deps.store.shareBytes(`hedera:${m.id}`);
+      plain = new TextEncoder().encode(
+        JSON.stringify({
+          version: 1,
+          policy,
+          info: m.info,
+          share: H.hederaWireText(bytes),
+          state: await load(m.id),
+          sids: await deps.usedSids(),
+        }),
+      );
+      return { policyId: m.id, plain };
+    } finally {
+      wipeKey(m.key);
+      if (bytes) wipe(bytes);
+    }
+  }
+  /**
+   * Validates and installs a recovery backup's plaintext for policyId, whether
+   * it came from a password backup or a phrase escrow (ADR 0025). Wipes plain.
+   */
+  async function importPlain(policyId: string, plain: Uint8Array) {
+    let key: KeyShare | undefined, bytes: Uint8Array | undefined;
+    try {
+      const data = JSON.parse(new TextDecoder().decode(plain)) as {
+        version: number;
+        policy: H.HederaSharedPolicy;
+        info: ShareInfo;
+        share: string;
+        state: HederaState;
+        sids: string[];
+      };
+      const id = H.hederaPolicyId(data.policy),
+        member = data.policy.members.find((m) => m.partyIndex === data.info.partyIndex);
+      if (
+        data.version !== 1 ||
+        id !== policyId ||
+        member?.participantId !== data.info.participantId ||
+        member.publicKey !== deps.unlocked().keyring.hederaSharedPublicKey(data.policy.context) ||
+        data.info.keygenId !== data.policy.context.keygenId ||
+        data.info.membershipVersion !== data.policy.context.membershipVersion ||
+        data.info.walletId !== data.policy.context.walletId ||
+        data.info.threshold !== data.policy.raccoonThreshold ||
+        data.info.parties !== data.policy.members.length ||
+        data.state?.version !== 1 ||
+        !data.state.records ||
+        !Array.isArray(data.sids) ||
+        data.sids.length > 100000 ||
+        data.sids.some((sid) => typeof sid !== 'string' || !/^[0-9a-f]{64}$/.test(sid))
+      )
+        throw new Error('Recovery backup belongs to another native wallet or policy');
+      bytes = H.hederaWireBytes(data.share);
+      key = decodeKeyShare(bytes);
+      if (
+        key.index !== data.info.partyIndex ||
+        H.hederaWireText(encodePublicKey(new QdParty(key).publicKey(data.policy.derivationIndex))) !==
+          data.policy.raccoonPublicKey
+      )
+        throw new Error('Recovery share does not match this policy');
+      if (
+        data.state.version !== 1 ||
+        !data.state.records ||
+        data.sids.length > 100000 ||
+        data.sids.some((s) => !/^[0-9a-f]{64}$/.test(s))
+      )
+        throw new Error('Invalid recovery metadata');
+      if (data.state.accountId) H.hederaAccountId(data.state.accountId);
+      // Merge nonce history before making a recovered share usable. Secret round
+      // state and old consents are never restored: new Raccoon work needs fresh
+      // per-signer randomness, including after a stale backup is imported.
+      for (const [recordId, record] of Object.entries(data.state.records)) {
+        if (
+          recordId !== record.plan.id ||
+          (record.plan.kind !== 'keyUpdate' && record.plan.policyId !== id) ||
+          !['pending', 'confirmed', 'failed', 'expired'].includes(record.status)
+        )
+          throw new Error('Invalid recovered transaction');
+        const auditTime = Math.min(Date.now(), record.plan.expiresAt - 1);
+        H.validateHederaPlan(data.policy, record.plan, auditTime);
+        if (record.plan.kind === 'create') {
+          if (record.message !== H.hederaPlanMessage(data.policy, record.plan, auditTime))
+            throw new Error('Recovered creation review changed');
+        } else if (
+          !record.proposal ||
+          H.hederaPlanMessage(data.policy, record.proposal, auditTime) !==
+            H.hederaPlanMessage(data.policy, record.plan, auditTime) ||
+          record.message !== bytesToHex(H.hederaSharedMessage(data.policy, record.proposal, auditTime))
+        )
+          throw new Error('Recovered native payment and Raccoon authorization differ');
+        if (record.plan.kind !== 'create' && (record.partial || record.raw)) {
+          if (!record.proposal || !record.approval) throw new Error('Missing recovered Raccoon authorization');
+          H.verifyHederaApproval(data.policy, record.proposal, record.approval, auditTime);
+          if (record.partial) H.verifyHederaPartial(data.policy, record.plan, record.partial);
+        }
+        if (record.raw && record.plan.kind === 'keyUpdate') {
+          if (!record.rotation) throw new Error('Missing dual-policy Raccoon authorization');
+          if (
+            bytesToHex(H.hederaBody(record.rotation.source)) !== bytesToHex(H.hederaBody(record.plan)) ||
+            bytesToHex(H.hederaBody(record.rotation.target)) !== bytesToHex(H.hederaBody(record.plan))
+          )
+            throw new Error('Recovered rotation differs from its native signatures');
+          H.verifyHederaApproval(
+            record.plan.sourcePolicy!,
+            record.rotation.source,
+            record.rotation.sourceApproval,
+            auditTime,
+          );
+          H.verifyHederaApproval(
+            record.plan.targetPolicy!,
+            record.rotation.target,
+            record.rotation.targetApproval,
+            auditTime,
+          );
+        }
+        if (record.raw)
+          H.verifyHederaSavedPlan(
+            data.policy,
+            record.plan,
+            record.raw,
+            record.plan.kind === 'create' ? deps.unlocked().keyring.hederaPublicKey(record.payerIndex!) : undefined,
+          );
+      }
+      await deps.mergeSids(data.sids);
+      await deps.store.putHederaArchive(id, data.info, bytes);
+      await kv.set(policyKey(id), data.policy);
+      await kv.update<HederaState>(stateKey(id), (previous) => {
+        const records = { ...data.state.records, ...previous?.records };
+        for (const [recordId, record] of Object.entries(records)) {
+          if (recordId !== record.plan.id || (record.plan.kind !== 'keyUpdate' && record.plan.policyId !== id))
+            throw new Error('Invalid recovered transaction');
+          if (!previous?.records[recordId]) records[recordId] = { ...record, consent: undefined, status: 'pending' };
+        }
+        return { version: 1, accountId: previous?.accountId ?? data.state.accountId, records };
+      });
+      return { policy: data.policy, ...(data.state.accountId ? { accountId: data.state.accountId } : {}) };
+    } finally {
+      wipe(plain);
+      if (bytes) wipe(bytes);
+      if (key) wipeKey(key);
+    }
   }
   const handlers: Handlers = {
     async hSharedEnroll({ context, participantId, derivationIndex }) {
@@ -569,25 +730,11 @@ export function createHederaWorker(deps: Deps) {
       }
     },
     async hSharedExport({ policy }) {
-      const m = await material(policy);
-      let bytes: Uint8Array | undefined, plain: Uint8Array | undefined;
+      const { policyId, plain } = await exportPlain(policy);
       try {
-        bytes = await deps.store.shareBytes(`hedera:${m.id}`);
-        plain = new TextEncoder().encode(
-          JSON.stringify({
-            version: 1,
-            policy,
-            info: m.info,
-            share: H.hederaWireText(bytes),
-            state: await load(m.id),
-            sids: await deps.usedSids(),
-          }),
-        );
-        return await deps.store.sealHederaBackup(m.id, plain);
+        return await deps.store.sealHederaBackup(policyId, plain);
       } finally {
-        wipeKey(m.key);
-        if (bytes) wipe(bytes);
-        if (plain) wipe(plain);
+        wipe(plain);
       }
     },
     async hSharedImport({ backup, password }) {
@@ -595,128 +742,13 @@ export function createHederaWorker(deps: Deps) {
       deps.requireShares();
       deps.touch();
       const plain = await deps.store.openHederaBackup(backup, password);
-      let key: KeyShare | undefined, bytes: Uint8Array | undefined;
-      try {
-        const data = JSON.parse(new TextDecoder().decode(plain)) as {
-          version: number;
-          policy: H.HederaSharedPolicy;
-          info: ShareInfo;
-          share: string;
-          state: HederaState;
-          sids: string[];
-        };
-        const id = H.hederaPolicyId(data.policy),
-          member = data.policy.members.find((m) => m.partyIndex === data.info.partyIndex);
-        if (
-          data.version !== 1 ||
-          id !== backup.policyId ||
-          member?.participantId !== data.info.participantId ||
-          member.publicKey !== deps.unlocked().keyring.hederaSharedPublicKey(data.policy.context) ||
-          data.info.keygenId !== data.policy.context.keygenId ||
-          data.info.membershipVersion !== data.policy.context.membershipVersion ||
-          data.info.walletId !== data.policy.context.walletId ||
-          data.info.threshold !== data.policy.raccoonThreshold ||
-          data.info.parties !== data.policy.members.length ||
-          data.state?.version !== 1 ||
-          !data.state.records ||
-          !Array.isArray(data.sids) ||
-          data.sids.length > 100000 ||
-          data.sids.some((sid) => typeof sid !== 'string' || !/^[0-9a-f]{64}$/.test(sid))
-        )
-          throw new Error('Recovery backup belongs to another native wallet or policy');
-        bytes = H.hederaWireBytes(data.share);
-        key = decodeKeyShare(bytes);
-        if (
-          key.index !== data.info.partyIndex ||
-          H.hederaWireText(encodePublicKey(new QdParty(key).publicKey(data.policy.derivationIndex))) !==
-            data.policy.raccoonPublicKey
-        )
-          throw new Error('Recovery share does not match this policy');
-        if (
-          data.state.version !== 1 ||
-          !data.state.records ||
-          data.sids.length > 100000 ||
-          data.sids.some((s) => !/^[0-9a-f]{64}$/.test(s))
-        )
-          throw new Error('Invalid recovery metadata');
-        if (data.state.accountId) H.hederaAccountId(data.state.accountId);
-        // Merge nonce history before making a recovered share usable. Secret round
-        // state and old consents are never restored: new Raccoon work needs fresh
-        // per-signer randomness, including after a stale backup is imported.
-        for (const [recordId, record] of Object.entries(data.state.records)) {
-          if (
-            recordId !== record.plan.id ||
-            (record.plan.kind !== 'keyUpdate' && record.plan.policyId !== id) ||
-            !['pending', 'confirmed', 'failed', 'expired'].includes(record.status)
-          )
-            throw new Error('Invalid recovered transaction');
-          const auditTime = Math.min(Date.now(), record.plan.expiresAt - 1);
-          H.validateHederaPlan(data.policy, record.plan, auditTime);
-          if (record.plan.kind === 'create') {
-            if (record.message !== H.hederaPlanMessage(data.policy, record.plan, auditTime))
-              throw new Error('Recovered creation review changed');
-          } else if (
-            !record.proposal ||
-            H.hederaPlanMessage(data.policy, record.proposal, auditTime) !==
-              H.hederaPlanMessage(data.policy, record.plan, auditTime) ||
-            record.message !== bytesToHex(H.hederaSharedMessage(data.policy, record.proposal, auditTime))
-          )
-            throw new Error('Recovered native payment and Raccoon authorization differ');
-          if (record.plan.kind !== 'create' && (record.partial || record.raw)) {
-            if (!record.proposal || !record.approval) throw new Error('Missing recovered Raccoon authorization');
-            H.verifyHederaApproval(data.policy, record.proposal, record.approval, auditTime);
-            if (record.partial) H.verifyHederaPartial(data.policy, record.plan, record.partial);
-          }
-          if (record.raw && record.plan.kind === 'keyUpdate') {
-            if (!record.rotation) throw new Error('Missing dual-policy Raccoon authorization');
-            if (
-              bytesToHex(H.hederaBody(record.rotation.source)) !== bytesToHex(H.hederaBody(record.plan)) ||
-              bytesToHex(H.hederaBody(record.rotation.target)) !== bytesToHex(H.hederaBody(record.plan))
-            )
-              throw new Error('Recovered rotation differs from its native signatures');
-            H.verifyHederaApproval(
-              record.plan.sourcePolicy!,
-              record.rotation.source,
-              record.rotation.sourceApproval,
-              auditTime,
-            );
-            H.verifyHederaApproval(
-              record.plan.targetPolicy!,
-              record.rotation.target,
-              record.rotation.targetApproval,
-              auditTime,
-            );
-          }
-          if (record.raw)
-            H.verifyHederaSavedPlan(
-              data.policy,
-              record.plan,
-              record.raw,
-              record.plan.kind === 'create' ? deps.unlocked().keyring.hederaPublicKey(record.payerIndex!) : undefined,
-            );
-        }
-        await deps.mergeSids(data.sids);
-        await deps.store.putHederaArchive(id, data.info, bytes);
-        await kv.set(policyKey(id), data.policy);
-        await kv.update<HederaState>(stateKey(id), (previous) => {
-          const records = { ...data.state.records, ...previous?.records };
-          for (const [recordId, record] of Object.entries(records)) {
-            if (recordId !== record.plan.id || (record.plan.kind !== 'keyUpdate' && record.plan.policyId !== id))
-              throw new Error('Invalid recovered transaction');
-            if (!previous?.records[recordId]) records[recordId] = { ...record, consent: undefined, status: 'pending' };
-          }
-          return { version: 1, accountId: previous?.accountId ?? data.state.accountId, records };
-        });
-        return { policy: data.policy, ...(data.state.accountId ? { accountId: data.state.accountId } : {}) };
-      } finally {
-        wipe(plain);
-        if (bytes) wipe(bytes);
-        if (key) wipeKey(key);
-      }
+      return importPlain(backup.policyId, plain);
     },
   };
   return {
     handlers,
+    /** ADR 0025 policy escrow: the same plaintext and validation as the password backups. */
+    escrow: { exportPlain, importPlain, listPolicies },
     lock() {
       for (const state of states.values()) wipeKey(state.key);
       states.clear();

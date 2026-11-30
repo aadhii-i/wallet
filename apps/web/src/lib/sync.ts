@@ -4,6 +4,7 @@ import { BITCOIN_NETWORKS } from '@qd/blockchain';
 import type { BitcoinAddressType, BitcoinNetwork } from '@qd/blockchain';
 import type { ApiAccount, BitcoinNetworkName, ClientSecurityEventType } from '@qd/shared-types';
 import { ensureRecoveryEnrolled, getApi } from './api';
+import { backupEscrows } from './recovery';
 import { vault } from './vault-client';
 import { useMeta, useSession } from './store';
 
@@ -53,6 +54,7 @@ export async function syncWithBackend(): Promise<void> {
       await syncBitcoinAddresses(remote, acc.index, session.userId);
     }
     useSession.getState().set({ apiOnline: true });
+    void backupEscrows(); // ADR 0025: keep the phrase-encrypted escrows current
   } catch {
     useSession.getState().set({ apiOnline: false });
   }

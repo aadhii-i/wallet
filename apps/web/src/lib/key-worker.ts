@@ -35,6 +35,9 @@ import {
   type EncryptedVault,
   type VaultContents,
   decryptShareEscrow,
+  decryptPolicyEscrow,
+  encryptPolicyEscrow,
+  parsePolicyEscrow,
   deriveRecoveryKey,
   derivePolicyEscrowKey,
   deriveShareEscrowKey,
@@ -43,6 +46,7 @@ import {
   isExpectedRecoverMessage,
   mnemonicToSeedBytes,
   parseShareEscrow,
+  seatRelinkMessage,
   signRecovery,
   type RecoveryKey,
 } from '@qd/wallet-core';
@@ -776,6 +780,70 @@ const handlers: { [K in VaultOp]: (args: VaultOps[K]['req']) => Promise<VaultOps
     } finally {
       wipe(share);
     }
+  },
+
+  async nativePolicyEscrow(req) {
+    const r = requireRecovery();
+    requireShareStore();
+    touch();
+    const { policyId, plain } =
+      req.chain === 'bitcoin' ? await bitcoinWorker.escrow.exportPlain(req.policy) : await hederaWorker.escrow.exportPlain(req.policy);
+    try {
+      return { policyId, escrow: JSON.stringify(encryptPolicyEscrow(req.chain, policyId, plain, r.policyEscrowKey)) };
+    } finally {
+      wipe(plain);
+    }
+  },
+
+  async nativePolicyEscrows() {
+    const r = requireRecovery();
+    requireShareStore();
+    touch();
+    const out: { chain: 'bitcoin' | 'hedera'; policyId: string; walletId: string; escrow: string }[] = [];
+    const each = async (chain: 'bitcoin' | 'hedera', walletId: string, plainOf: () => Promise<{ policyId: string; plain: Uint8Array }>) => {
+      const { policyId, plain } = await plainOf();
+      try {
+        out.push({ chain, policyId, walletId, escrow: JSON.stringify(encryptPolicyEscrow(chain, policyId, plain, r.policyEscrowKey)) });
+      } finally {
+        wipe(plain);
+      }
+    };
+    for (const policy of await bitcoinWorker.escrow.listPolicies()) {
+      try {
+        await each('bitcoin', policy.context.walletId, () => bitcoinWorker.escrow.exportPlain(policy));
+      } catch {
+        // A policy without a local share (e.g. archived) has nothing to escrow.
+      }
+    }
+    for (const policy of await hederaWorker.escrow.listPolicies()) {
+      try {
+        await each('hedera', policy.context.walletId, () => hederaWorker.escrow.exportPlain(policy));
+      } catch {
+        // As above.
+      }
+    }
+    return out;
+  },
+
+  async signSeatRelink({ origin, userId, deviceId, deviceSpki, issuedAt }) {
+    const r = requireRecovery();
+    touch();
+    if (origin !== self.location.origin) throw new OpError('BAD_CHALLENGE', 'Re-link is for another site');
+    const uuid = /^[0-9a-f-]{36}$/;
+    if (!uuid.test(userId) || !uuid.test(deviceId) || !Number.isInteger(issuedAt)) throw new OpError('BAD_REQUEST', 'Invalid re-link');
+    return { signature: toBase64Url(signRecovery(r.key.secret, seatRelinkMessage(origin, userId, deviceId, fromBase64Url(deviceSpki), issuedAt))) };
+  },
+
+  async restoreNativePolicyEscrow({ escrow }) {
+    const r = requireRecovery();
+    requireShareStore();
+    touch();
+    const parsed = parsePolicyEscrow(escrow);
+    const plain = decryptPolicyEscrow(parsed, r.policyEscrowKey);
+    // importPlain validates the policy against this phrase's keys and wipes plain.
+    if (parsed.chain === 'bitcoin') await bitcoinWorker.escrow.importPlain(parsed.policyId, plain);
+    else await hederaWorker.escrow.importPlain(parsed.policyId, plain);
+    return { chain: parsed.chain, policyId: parsed.policyId };
   },
 
   async qdRestoreShareEscrow({ escrow, expected }) {

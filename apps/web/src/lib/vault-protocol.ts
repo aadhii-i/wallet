@@ -240,6 +240,20 @@ export interface VaultOps {
   /** This participant's share for a wallet, encrypted under the phrase-derived escrow key. */
   qdShareEscrow: { req: { walletId: string }; res: { escrow: string; keygenId: string; partyIndex: number } };
   /** Restores this participant's share from an escrow, refused unless it matches `expected`. */
+  /** A pinned native policy and its local state, encrypted under the phrase-derived policy escrow key. */
+  nativePolicyEscrow: {
+    req: { chain: 'bitcoin'; policy: BitcoinSharedPolicy } | { chain: 'hedera'; policy: H.HederaSharedPolicy };
+    res: { policyId: string; escrow: string };
+  };
+  /** Escrows of every native policy pinned on this device. */
+  nativePolicyEscrows: { req: void; res: { chain: 'bitcoin' | 'hedera'; policyId: string; walletId: string; escrow: string }[] };
+  /** Signs the seat re-link to this device with the recovery key; the worker builds the message. */
+  signSeatRelink: {
+    req: { origin: string; userId: string; deviceId: string; deviceSpki: string; issuedAt: number };
+    res: { signature: string };
+  };
+  /** Restores a native policy escrow through the same validation as a password backup. */
+  restoreNativePolicyEscrow: { req: { escrow: string }; res: { chain: 'bitcoin' | 'hedera'; policyId: string } };
   qdRestoreShareEscrow: {
     req: { escrow: string; expected: QdRestoreRequest['expected'] };
     res: { fingerprint: string; partyIndex: number };

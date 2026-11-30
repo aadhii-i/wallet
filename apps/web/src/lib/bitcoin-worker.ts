@@ -81,6 +81,17 @@ export function createBitcoinWorker(deps: Deps) {
   function bitcoinPolicyKey(id: string): string {
     return `bitcoin-policy|${deps.unlocked().keyring.evmAddress(0)}|${id}`;
   }
+  /** Every native policy pinned for this wallet on this device (ADR 0025 policy escrow). */
+  async function listPolicies(): Promise<BitcoinSharedPolicy[]> {
+    const prefix = bitcoinPolicyKey('');
+    const out: BitcoinSharedPolicy[] = [];
+    for (const key of await btcKv.keys()) {
+      if (!key.startsWith(prefix)) continue;
+      const policy = await btcKv.get<BitcoinSharedPolicy>(key);
+      if (policy) out.push(policy);
+    }
+    return out;
+  }
   function bitcoinSharedLedger(id: string): string {
     return `bitcoin-shared-ledger|${deps.unlocked().keyring.evmAddress(0)}|${id}`;
   }
@@ -135,6 +146,153 @@ export function createBitcoinWorker(deps: Deps) {
     return message;
   }
 
+  /**
+   * The plaintext of this policy's recovery backup: sealed under the wallet
+   * password by btcSharedExport, or escrowed under the recovery phrase (ADR 0025).
+   * The caller wipes it.
+   */
+  async function exportPlain(policy: BitcoinSharedPolicy): Promise<{ policyId: string; plain: Uint8Array }> {
+    const m = await bitcoinMaterial(policy);
+    let bytes: Uint8Array | undefined, plain: Uint8Array | undefined; // plain is returned; the caller wipes it
+    try {
+      bytes = await deps.store.shareBytes(`bitcoin:${m.id}`);
+      const state = ledgerState(await btcKv.get<BitcoinSharedState>(bitcoinSharedLedger(m.id))) as BitcoinSharedState;
+      if (Object.keys(state.signed).some((id) => !state.records?.[id]?.partial))
+        throw new Error('Finish legacy signed proposals on this device before exporting a complete recovery backup');
+      plain = new TextEncoder().encode(
+        JSON.stringify({
+          version: 1,
+          policy,
+          info: m.info,
+          share: bitcoinWireText(bytes),
+          state,
+          sids: await deps.usedSids(),
+        }),
+      );
+      return { policyId: m.id, plain };
+    } finally {
+      clearBitcoinKey(m.key);
+      if (bytes) wipe(bytes);
+    }
+  }
+  /**
+   * Validates and installs a recovery backup's plaintext for policyId, whether
+   * it came from a password backup or a phrase escrow (ADR 0025). Wipes plain.
+   */
+  async function importPlain(policyId: string, plain: Uint8Array) {
+    let bytes: Uint8Array | undefined, key: KeyShare | undefined;
+    try {
+      const data = JSON.parse(new TextDecoder().decode(plain)) as {
+        version: number;
+        policy: BitcoinSharedPolicy;
+        info: ShareInfo;
+        share: string;
+        state: BitcoinSharedState;
+        sids: string[];
+      };
+      const id = bitcoinPolicyId(data.policy),
+        member = data.policy.members.find((m) => m.partyIndex === data.info.partyIndex);
+      if (
+        data.version !== 1 ||
+        id !== policyId ||
+        !member ||
+        member.participantId !== data.info.participantId ||
+        member.xpub !== deps.unlocked().keyring.btcSharedRoot(data.policy.context) ||
+        data.info.walletId !== data.policy.context.walletId ||
+        data.info.keygenId !== data.policy.context.keygenId ||
+        data.info.membershipVersion !== data.policy.context.membershipVersion ||
+        data.info.threshold !== data.policy.raccoonThreshold ||
+        data.info.parties !== data.policy.members.length ||
+        !Array.isArray(data.sids) ||
+        data.sids.length > 100000 ||
+        data.sids.some((s) => typeof s !== 'string' || !/^[0-9a-f]{64}$/.test(s))
+      )
+        throw new Error('Recovery backup belongs to another native wallet or policy');
+      bytes = bitcoinWireBytes(data.share);
+      key = decodeKeyShare(bytes);
+      if (
+        key.index !== data.info.partyIndex ||
+        bitcoinWireText(encodePublicKey(new QdParty(key).publicKey(data.policy.derivationIndex))) !==
+          data.policy.raccoonPublicKey
+      )
+        throw new Error('Recovered Raccoon share does not match this Bitcoin policy');
+      const state = ledgerState(data.state) as BitcoinSharedState;
+      if (Object.keys(state.records ?? {}).length > 1000 || Object.keys(state.reservations).length > 100000)
+        throw new Error('Bitcoin recovery metadata is oversized');
+      for (const [recordId, r] of Object.entries(state.records ?? {})) {
+        const auditTime = Math.min(Date.now(), r.proposal.expiresAt - 1);
+        if (
+          recordId !== r.proposal.id ||
+          r.proposal.policyId !== id ||
+          bytesToHex(sharedBitcoinMessage(data.policy, r.proposal, auditTime)) !== r.message
+        )
+          throw new Error('Invalid recovered Bitcoin payment');
+        if (r.partial || r.final) {
+          if (!r.approval) throw new Error('Missing recovered Raccoon authorization');
+          verifyBitcoinApproval(data.policy, r.proposal, r.approval, auditTime);
+          for (const point of psbtOutpoints(r.proposal.psbt))
+            if (state.reservations[point] !== recordId) {
+              const owner = state.records?.[state.reservations[point]!];
+              if (
+                !r.proposal.migration ||
+                !owner ||
+                (!owner.partial && !owner.final) ||
+                !psbtOutpoints(owner.proposal.psbt).includes(point)
+              )
+                throw new Error('Missing signed-input reservation');
+            }
+          if (r.proposal.changeIndex !== null && state.next <= r.proposal.changeIndex)
+            throw new Error('Recovery would reuse a signed change address');
+        }
+        if (r.partial) verifySavedBitcoinPartial(data.policy, r.proposal, r.partial, data.info.partyIndex);
+        if (r.final && verifySavedBitcoinTransaction(data.policy, r.proposal, r.final.raw).txid !== r.final.txid)
+          throw new Error('Recovered Bitcoin transaction ID mismatch');
+      }
+      for (const [recordId, signed] of Object.entries(state.signed)) {
+        const r = state.records?.[recordId];
+        if (!r?.partial || signed.raw !== r.partial)
+          throw new Error('Legacy signed metadata requires its original device and proposal');
+      }
+      for (const [point, owner] of Object.entries(state.reservations))
+        if (!/^[0-9a-f]{64}:[0-9]{1,10}$/.test(point) || !state.records?.[owner])
+          throw new Error('Invalid recovered coin reservation');
+      // Validate everything before installing the share. Atomic cursor/reservation
+      // merge is conservative across tabs. Import never revives an old consent.
+      await deps.mergeSids(data.sids);
+      await btcKv.update<BitcoinSharedState>(bitcoinSharedLedger(id), (previous) => {
+        const current = ledgerState(previous) as BitcoinSharedState;
+        for (const [point, owner] of Object.entries(state.reservations))
+          if (current.reservations[point] && current.reservations[point] !== owner)
+            throw new Error('Recovery conflicts with a local signed payment');
+        const records: Record<string, BitcoinSharedRecord> = Object.fromEntries(
+          Object.entries(state.records ?? {}).map(([key, record]) => [
+            key,
+            { ...record, consent: undefined, status: 'pending' },
+          ]),
+        );
+        for (const [key, record] of Object.entries(current.records ?? {})) {
+          if (records[key] && records[key]!.message !== record.message)
+            throw new Error('Recovery proposal conflicts with local history');
+          records[key] = record;
+        }
+        return {
+          ...current,
+          next: Math.max(current.next, state.next),
+          highestUsed: Math.max(current.highestUsed, state.highestUsed),
+          reservations: { ...state.reservations, ...current.reservations },
+          signed: { ...state.signed, ...current.signed },
+          records,
+        };
+      });
+      await deps.store.putBitcoinArchive(id, data.info, bytes);
+      await btcKv.set(bitcoinPolicyKey(id), data.policy);
+      return { policy: data.policy };
+    } finally {
+      if (key) clearBitcoinKey(key);
+      if (bytes) wipe(bytes);
+      wipe(plain);
+    }
+  }
   const handlers: Handlers = {
     async btcSharedEnroll({ context, participantId, derivationIndex }) {
       const { keyring } = deps.unlocked();
@@ -427,28 +585,11 @@ export function createBitcoinWorker(deps: Deps) {
       }
     },
     async btcSharedExport({ policy }) {
-      const m = await bitcoinMaterial(policy);
-      let bytes: Uint8Array | undefined, plain: Uint8Array | undefined;
+      const { policyId, plain } = await exportPlain(policy);
       try {
-        bytes = await deps.store.shareBytes(`bitcoin:${m.id}`);
-        const state = ledgerState(await btcKv.get<BitcoinSharedState>(bitcoinSharedLedger(m.id))) as BitcoinSharedState;
-        if (Object.keys(state.signed).some((id) => !state.records?.[id]?.partial))
-          throw new Error('Finish legacy signed proposals on this device before exporting a complete recovery backup');
-        plain = new TextEncoder().encode(
-          JSON.stringify({
-            version: 1,
-            policy,
-            info: m.info,
-            share: bitcoinWireText(bytes),
-            state,
-            sids: await deps.usedSids(),
-          }),
-        );
-        return await deps.store.sealBitcoinBackup(m.id, plain);
+        return await deps.store.sealBitcoinBackup(policyId, plain);
       } finally {
-        clearBitcoinKey(m.key);
-        if (bytes) wipe(bytes);
-        if (plain) wipe(plain);
+        wipe(plain);
       }
     },
     async btcSharedImport({ backup, password }) {
@@ -456,122 +597,13 @@ export function createBitcoinWorker(deps: Deps) {
       deps.requireShares();
       deps.touch();
       const plain = await deps.store.openBitcoinBackup(backup, password);
-      let bytes: Uint8Array | undefined, key: KeyShare | undefined;
-      try {
-        const data = JSON.parse(new TextDecoder().decode(plain)) as {
-          version: number;
-          policy: BitcoinSharedPolicy;
-          info: ShareInfo;
-          share: string;
-          state: BitcoinSharedState;
-          sids: string[];
-        };
-        const id = bitcoinPolicyId(data.policy),
-          member = data.policy.members.find((m) => m.partyIndex === data.info.partyIndex);
-        if (
-          data.version !== 1 ||
-          id !== backup.policyId ||
-          !member ||
-          member.participantId !== data.info.participantId ||
-          member.xpub !== deps.unlocked().keyring.btcSharedRoot(data.policy.context) ||
-          data.info.walletId !== data.policy.context.walletId ||
-          data.info.keygenId !== data.policy.context.keygenId ||
-          data.info.membershipVersion !== data.policy.context.membershipVersion ||
-          data.info.threshold !== data.policy.raccoonThreshold ||
-          data.info.parties !== data.policy.members.length ||
-          !Array.isArray(data.sids) ||
-          data.sids.length > 100000 ||
-          data.sids.some((s) => typeof s !== 'string' || !/^[0-9a-f]{64}$/.test(s))
-        )
-          throw new Error('Recovery backup belongs to another native wallet or policy');
-        bytes = bitcoinWireBytes(data.share);
-        key = decodeKeyShare(bytes);
-        if (
-          key.index !== data.info.partyIndex ||
-          bitcoinWireText(encodePublicKey(new QdParty(key).publicKey(data.policy.derivationIndex))) !==
-            data.policy.raccoonPublicKey
-        )
-          throw new Error('Recovered Raccoon share does not match this Bitcoin policy');
-        const state = ledgerState(data.state) as BitcoinSharedState;
-        if (Object.keys(state.records ?? {}).length > 1000 || Object.keys(state.reservations).length > 100000)
-          throw new Error('Bitcoin recovery metadata is oversized');
-        for (const [recordId, r] of Object.entries(state.records ?? {})) {
-          const auditTime = Math.min(Date.now(), r.proposal.expiresAt - 1);
-          if (
-            recordId !== r.proposal.id ||
-            r.proposal.policyId !== id ||
-            bytesToHex(sharedBitcoinMessage(data.policy, r.proposal, auditTime)) !== r.message
-          )
-            throw new Error('Invalid recovered Bitcoin payment');
-          if (r.partial || r.final) {
-            if (!r.approval) throw new Error('Missing recovered Raccoon authorization');
-            verifyBitcoinApproval(data.policy, r.proposal, r.approval, auditTime);
-            for (const point of psbtOutpoints(r.proposal.psbt))
-              if (state.reservations[point] !== recordId) {
-                const owner = state.records?.[state.reservations[point]!];
-                if (
-                  !r.proposal.migration ||
-                  !owner ||
-                  (!owner.partial && !owner.final) ||
-                  !psbtOutpoints(owner.proposal.psbt).includes(point)
-                )
-                  throw new Error('Missing signed-input reservation');
-              }
-            if (r.proposal.changeIndex !== null && state.next <= r.proposal.changeIndex)
-              throw new Error('Recovery would reuse a signed change address');
-          }
-          if (r.partial) verifySavedBitcoinPartial(data.policy, r.proposal, r.partial, data.info.partyIndex);
-          if (r.final && verifySavedBitcoinTransaction(data.policy, r.proposal, r.final.raw).txid !== r.final.txid)
-            throw new Error('Recovered Bitcoin transaction ID mismatch');
-        }
-        for (const [recordId, signed] of Object.entries(state.signed)) {
-          const r = state.records?.[recordId];
-          if (!r?.partial || signed.raw !== r.partial)
-            throw new Error('Legacy signed metadata requires its original device and proposal');
-        }
-        for (const [point, owner] of Object.entries(state.reservations))
-          if (!/^[0-9a-f]{64}:[0-9]{1,10}$/.test(point) || !state.records?.[owner])
-            throw new Error('Invalid recovered coin reservation');
-        // Validate everything before installing the share. Atomic cursor/reservation
-        // merge is conservative across tabs. Import never revives an old consent.
-        await deps.mergeSids(data.sids);
-        await btcKv.update<BitcoinSharedState>(bitcoinSharedLedger(id), (previous) => {
-          const current = ledgerState(previous) as BitcoinSharedState;
-          for (const [point, owner] of Object.entries(state.reservations))
-            if (current.reservations[point] && current.reservations[point] !== owner)
-              throw new Error('Recovery conflicts with a local signed payment');
-          const records: Record<string, BitcoinSharedRecord> = Object.fromEntries(
-            Object.entries(state.records ?? {}).map(([key, record]) => [
-              key,
-              { ...record, consent: undefined, status: 'pending' },
-            ]),
-          );
-          for (const [key, record] of Object.entries(current.records ?? {})) {
-            if (records[key] && records[key]!.message !== record.message)
-              throw new Error('Recovery proposal conflicts with local history');
-            records[key] = record;
-          }
-          return {
-            ...current,
-            next: Math.max(current.next, state.next),
-            highestUsed: Math.max(current.highestUsed, state.highestUsed),
-            reservations: { ...state.reservations, ...current.reservations },
-            signed: { ...state.signed, ...current.signed },
-            records,
-          };
-        });
-        await deps.store.putBitcoinArchive(id, data.info, bytes);
-        await btcKv.set(bitcoinPolicyKey(id), data.policy);
-        return { policy: data.policy };
-      } finally {
-        if (key) clearBitcoinKey(key);
-        if (bytes) wipe(bytes);
-        wipe(plain);
-      }
+      return importPlain(backup.policyId, plain);
     },
   };
   return {
     handlers,
+    /** ADR 0025 policy escrow: the same plaintext and validation as the password backups. */
+    escrow: { exportPlain, importPlain, listPolicies },
     lock() {
       for (const state of bitcoinParties.values()) clearBitcoinKey(state.key);
       bitcoinParties.clear();

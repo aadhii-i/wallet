@@ -46,5 +46,7 @@ export function openKv(dbName: string, store = 'kv') {
     set: (key: string, value: unknown) => tx('readwrite', (s) => s.put(value, key)),
     del: (key: string) => tx('readwrite', (s) => s.delete(key)),
     clear: () => tx('readwrite', (s) => s.clear()),
+    /** Every key in the store (keys only, never values). */
+    keys: () => tx<IDBValidKey[]>('readonly', (s) => s.getAllKeys()).then((k) => k.map(String)),
   };
 }

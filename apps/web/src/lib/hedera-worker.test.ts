@@ -12,6 +12,7 @@ function memoryKv(): ReturnType<typeof openKv> {
     clear: async () => {
       data.clear();
     },
+    keys: async () => [...data.keys()],
     get: async <T>(key: string) => structuredClone(data.get(key)) as T | undefined,
     set: async (key: string, value: unknown) => {
       data.set(key, structuredClone(value));

@@ -90,6 +90,14 @@ export function enrolMessage(origin: string, userId: string, deviceId: string, r
 }
 
 /**
+ * The message the recovery key signs to move the user's shared-wallet seats to
+ * a device (server: sharedwallet.RelinkMessage).
+ */
+export function seatRelinkMessage(origin: string, userId: string, deviceId: string, deviceSpki: Uint8Array, issuedAtUnix: number): string {
+  return ['QDWallet-SeatRelink', 'v1', origin, userId, deviceId, spkiHash(deviceSpki), String(issuedAtUnix)].join('|');
+}
+
+/**
  * Checks a server-issued recover challenge before anything signs it: it must
  * be exactly `QDWallet-Recover|v1|{origin}|{challengeId}|{nonce}|{issuedAt}|
  * {sha256(device)}|{sha256(recovery)}` for THIS origin, challenge and keys, so
