@@ -3,7 +3,7 @@ import { ApiClient, ApiError } from '@qd/rpc';
 import { BITCOIN_NETWORKS } from '@qd/blockchain';
 import type { BitcoinAddressType, BitcoinNetwork } from '@qd/blockchain';
 import type { ApiAccount, BitcoinNetworkName, ClientSecurityEventType } from '@qd/shared-types';
-import { getApi } from './api';
+import { ensureRecoveryEnrolled, getApi } from './api';
 import { vault } from './vault-client';
 import { useMeta, useSession } from './store';
 
@@ -16,6 +16,9 @@ export async function syncWithBackend(): Promise<void> {
     const api = await getApi();
     const session = await api.ensureSession();
     const meta = useMeta.getState();
+    // ADR 0025: the account must be recoverable with this wallet's phrase.
+    const recovery = await ensureRecoveryEnrolled().catch(() => undefined);
+    if (recovery) useSession.getState().set({ recoveryConflict: recovery === 'other-account' });
 
     let walletId = meta.walletApiId;
     const { wallets } = await api.wallets();

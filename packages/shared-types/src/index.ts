@@ -42,6 +42,12 @@ export interface Session {
   refreshToken?: string;
 }
 
+/** GET /v1/recovery (ADR 0025). */
+export interface RecoveryStatus {
+  seed: { enrolled: boolean; createdAt?: string; lastUsedAt?: string };
+  password: { enabled: boolean; username?: string; createdAt?: string; lastUsedAt?: string };
+}
+
 export interface Device {
   id: string;
   platform: Platform;
