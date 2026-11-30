@@ -915,6 +915,42 @@ paths:
         "200": { description: History page, content: { application/json: { schema: { type: object, properties: { items: { type: array, items: { type: object, additionalProperties: true } }, nextCursor: { type: string } } } } } }
         "404": { $ref: "#/components/responses/Problem" }
         "503": { $ref: "#/components/responses/Problem" }
+  /v1/shared-wallets/relink:
+    post:
+      tags: [shared-wallets, recovery]
+      operationId: relinkSharedWalletSeats
+      description: >-
+        ADR 0025. Moves every live shared-wallet membership of the signed-in user to the calling
+        device, after an account recovery. `signature` is by the account's recovery-phrase key over
+        `QDWallet-SeatRelink|v1|{origin}|{userId}|{deviceId}|{sha256hex(deviceSpki)}|{issuedAt}`
+        (issuedAt within 5 minutes), so a device session alone cannot move seats. Previous device
+        keys are kept for verifying earlier artefacts. Open key generations the member takes part
+        in, and signing sessions where it is a signer, are ended. Other participants see
+        `deviceRelinkedAt` on the member. 409 NO_RECOVERY_KEY when no phrase key is enrolled.
+      security: [{ cookieAuth: [] }, { bearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [issuedAt, signature]
+              properties:
+                issuedAt: { type: integer, format: int64 }
+                signature: { type: string, description: base64url IEEE P1363 }
+      responses:
+        "200":
+          description: Wallets whose seat moved to this device
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [relinkedWallets]
+                properties:
+                  relinkedWallets: { type: array, items: { type: string, format: uuid } }
+        "400": { $ref: "#/components/responses/Problem" }
+        "401": { $ref: "#/components/responses/Problem" }
+        "409": { $ref: "#/components/responses/Problem" }
   /v1/shared-wallets:
     get:
       tags: [shared-wallets]

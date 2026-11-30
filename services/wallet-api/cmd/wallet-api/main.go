@@ -276,7 +276,7 @@ func run() error {
 	cookies := auth.CookieNames{Access: cfg.AccessCookieName(), Refresh: cfg.RefreshCookieName()}
 	authHandlers := auth.NewHandlers(authSvc, cfg.AllowedOrigins, cfg.CookieSecure, cookies, csrfKey, ipHashKey, cfg.TrustedProxies)
 	acctHandlers := account.NewHandlers(acctSvc, st, hederaSvc)
-	sharedHandlers := sharedwallet.NewHandlers(sharedwallet.NewService(st))
+	sharedHandlers := sharedwallet.NewHandlers(sharedwallet.NewService(st)).WithOrigins(cfg.AllowedOrigins)
 
 	// --- Shared-wallet relayer: submits verified Raccoon signatures to QdAccount.
 	// Relayer keys are used only when shared wallets are enabled, and only for

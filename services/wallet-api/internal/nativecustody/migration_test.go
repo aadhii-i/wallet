@@ -74,6 +74,9 @@ func (s *migrationShared) GetActiveMemberByUser(_ context.Context, wid, uid uuid
 	}
 	return nil, store.ErrNotFound
 }
+func (s *migrationShared) ListMemberDeviceKeys(context.Context, uuid.UUID) ([]*store.MemberDeviceKey, error) {
+	return nil, nil
+}
 func (s *migrationShared) ListMembers(_ context.Context, id uuid.UUID) ([]*store.SharedMember, error) {
 	return s.members[id], nil
 }
