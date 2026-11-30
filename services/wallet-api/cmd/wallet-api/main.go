@@ -43,6 +43,7 @@ import (
 	"github.com/qdwallet/wallet-api/internal/platform/logging"
 	"github.com/qdwallet/wallet-api/internal/platform/metrics"
 	"github.com/qdwallet/wallet-api/internal/prices"
+	"github.com/qdwallet/wallet-api/internal/recovery"
 	"github.com/qdwallet/wallet-api/internal/rpc"
 	"github.com/qdwallet/wallet-api/internal/security"
 	"github.com/qdwallet/wallet-api/internal/sharedwallet"
@@ -274,6 +275,7 @@ func run() error {
 
 	// --- HTTP handlers -----------------------------------------------------------
 	cookies := auth.CookieNames{Access: cfg.AccessCookieName(), Refresh: cfg.RefreshCookieName()}
+	recoveryHandlers := recovery.NewHandlers(st)
 	authHandlers := auth.NewHandlers(authSvc, cfg.AllowedOrigins, cfg.CookieSecure, cookies, csrfKey, ipHashKey, cfg.TrustedProxies)
 	acctHandlers := account.NewHandlers(acctSvc, st, hederaSvc)
 	sharedHandlers := sharedwallet.NewHandlers(sharedwallet.NewService(st)).WithOrigins(cfg.AllowedOrigins)
@@ -445,6 +447,7 @@ func run() error {
 		r.Get("/v1/devices", authHandlers.ListDevices)
 		r.Get("/v1/recovery", authHandlers.RecoveryStatus)
 		r.Post("/v1/recovery/seed", authHandlers.EnrolSeed)
+		recoveryHandlers.EscrowRoutes(r)
 		r.Patch("/v1/devices/{deviceId}", authHandlers.RenameDevice)
 		r.Delete("/v1/devices/{deviceId}", authHandlers.RevokeDevice)
 
