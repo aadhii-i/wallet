@@ -67,7 +67,7 @@ async function newParticipant(browser: Browser): Promise<Page> {
   return page;
 }
 
-const keyCard = (page: Page): Locator => page.getByRole('region', { name: 'Threshold key' });
+const keyCard = (page: Page): Locator => page.getByRole('region', { name: 'Group signing security' });
 const card = (page: Page): Locator => page.getByRole('article', { name: new RegExp(`^Proposal: 0\\.02 ETH to ${RECIPIENT}$`, 'i') });
 
 const signingScenario = process.env.QD_HEDERA_SHARED_ONLY === '1'
@@ -106,7 +106,7 @@ test(signingScenario, async ({ browser }) => {
 
   for (const page of all) await openSharedTask(page, 'sw-setup');
   // --- 2-of-3 key generation (trusted dealer = ADHIL's browser) ---
-  await keyCard(adhil).getByRole('button', { name: 'Start key generation' }).click();
+  await keyCard(adhil).getByRole('button', { name: 'Start security setup' }).click();
   for (const page of all) {
     const k = keyCard(page);
     await expect(k.getByText('Status: Key generation in progress')).toBeVisible();
@@ -160,7 +160,7 @@ test(signingScenario, async ({ browser }) => {
   await form.getByLabel('Amount (ETH)').fill('0.02');
   await form.getByLabel('Network', { exact: true }).selectOption('11155111');
   await form.getByRole('button', { name: 'Review payment' }).click();
-  await adhil.getByRole('button', { name: 'Create payment request' }).click();
+  await adhil.getByRole('button', { name: 'Propose payment' }).click();
   await expect(card(adhil).getByLabel('Proposal status')).toHaveText('Awaiting approvals');
   for (const page of all) await expect(card(page).getByText(/\b(Submitted|Confirmed)\b/)).toHaveCount(0);
 
@@ -223,7 +223,7 @@ test(signingScenario, async ({ browser }) => {
   await form.getByLabel('Amount (ETH)').fill('0.01');
   await form.getByLabel('Network', { exact: true }).selectOption('11155111');
   await form.getByRole('button', { name: 'Review payment' }).click();
-  await adhil.getByRole('button', { name: 'Create payment request' }).click();
+  await adhil.getByRole('button', { name: 'Propose payment' }).click();
   const toP3 = (page: Page) => page.getByRole('article', { name: new RegExp(`^Proposal: 0\\.01 ETH to ${p3Address}$`, 'i') });
   await toP3(adhil).getByRole('button', { name: 'Approve', exact: true }).click();
   await expect(toP3(nena).getByText('1/2 approvals', { exact: true })).toBeVisible();
@@ -256,7 +256,7 @@ test(signingScenario, async ({ browser }) => {
   await form.getByLabel('Amount (ETH)').fill('5');
   await form.getByLabel('Network', { exact: true }).selectOption('11155111');
   await form.getByRole('button', { name: 'Review payment' }).click();
-  await adhil.getByRole('button', { name: 'Create payment request' }).click();
+  await adhil.getByRole('button', { name: 'Propose payment' }).click();
   const big = (page: Page) => page.getByRole('article', { name: new RegExp(`^Proposal: 5 ETH to ${RECIPIENT}$`, 'i') });
   await big(adhil).getByRole('button', { name: 'Approve', exact: true }).click();
   await expect(big(nena).getByText('1/2 approvals', { exact: true })).toBeVisible();
@@ -305,7 +305,7 @@ test(signingScenario, async ({ browser }) => {
   await p3.getByRole('navigation', { name: 'Wallet type' }).getByRole('link', { name: 'Individual Wallet', exact: true }).click();
   await p3.getByRole('button', { name: /^Network: .*Change network$/ }).click();
   await p3.getByRole('option', { name: /Sepolia/ }).click();
-  await p3.getByRole('tab', { name: 'Activity' }).click();
+  await p3.getByRole('navigation', { name: 'Main', exact: true }).getByRole('link', { name: 'Activity', exact: true }).filter({ visible: true }).first().click();
   const received = p3.getByRole('button', { name: /Received (Sepolia)?ETH/ }).first();
   await expect(received).toBeVisible({ timeout: 60_000 });
   await expect(received).toContainText(/\+0\.01 (Sepolia)?ETH/);
@@ -347,7 +347,7 @@ async function verifySharedBitcoin(pages:Page[]) {
     const path=new URL(route.request().url()).pathname;
     const answer=(data:unknown,status=200)=>route.fulfill({status,contentType:'application/json',body:JSON.stringify(data)});
     if(path.endsWith('/identity'))return answer({genesis:BITCOIN_TESTNET4_GENESIS});
-    if(path.endsWith('/fees'))return answer({fees:{low:1,market:2,aggressive:3,tipHeight:500,quotedAt:new Date().toISOString()}});
+    if(path.endsWith('/fees'))return answer({fees:{live:true,capped:false,low:1,market:2,aggressive:3,tipHeight:500,quotedAt:new Date().toISOString()}});
     const a=/\/address\/([^/]+)\/(used|utxos|history)$/.exec(path);
     if(a){const own=decodeURIComponent(a[1]!)===address;
       if(a[2]==='used')return answer({used:own});

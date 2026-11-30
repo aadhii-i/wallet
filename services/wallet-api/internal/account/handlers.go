@@ -15,9 +15,10 @@ import (
 )
 
 type Handlers struct {
-	svc            *Service
-	store          store.Store
-	hederaVerifier HederaAccountVerifier
+	svc                   *Service
+	store                 store.Store
+	hederaVerifier        HederaAccountVerifier
+	hederaMainnetVerifier HederaAccountVerifier
 }
 
 // NewHandlers builds the account handlers.
@@ -25,6 +26,9 @@ type Handlers struct {
 func NewHandlers(svc *Service, st store.Store, hederaVerifier HederaAccountVerifier) *Handlers {
 	return &Handlers{svc: svc, store: st, hederaVerifier: hederaVerifier}
 }
+
+// Mainnet verification never falls back to a Testnet Mirror Node.
+func (h *Handlers) SetHederaMainnetVerifier(v HederaAccountVerifier) { h.hederaMainnetVerifier = v }
 
 func walletJSON(w *store.Wallet, accounts []map[string]any) map[string]any {
 	return map[string]any{
@@ -55,6 +59,7 @@ func addressJSON(a *store.Address) map[string]any {
 	return map[string]any{
 		"id":            a.ID.String(),
 		"networkFamily": string(a.NetworkFamily),
+		"network":       addressNetwork(a),
 		"address":       a.Address,
 	}
 }
@@ -173,7 +178,8 @@ type registerAddressRequest struct {
 	NetworkFamily string `json:"networkFamily"`
 	Address       string `json:"address"`
 	Proof         string `json:"proof"`
-	// Bitcoin-only fields; ignored for EVM registrations.
+	// Ledger for Bitcoin and Hedera; ignored for EVM registrations.
+	// AddressType applies only to Bitcoin.
 	Network     string `json:"network"`
 	AddressType string `json:"addressType"`
 	// Hedera-only fields.
@@ -239,7 +245,18 @@ func (h *Handlers) RegisterAddress(w http.ResponseWriter, r *http.Request) {
 		httpx.WriteJSON(w, http.StatusOK, addressJSON(addr))
 
 	case "hedera":
-		if h.hederaVerifier == nil {
+		network := req.Network
+		if network == "" {
+			network = "testnet"
+		}
+		verifier := h.hederaVerifier
+		if network == "mainnet" {
+			verifier = h.hederaMainnetVerifier
+		} else if network != "testnet" {
+			httpx.BadRequest(w, r, "INVALID_BODY", "invalid Hedera network")
+			return
+		}
+		if verifier == nil {
 			httpx.WriteProblem(w, r, 503, "HEDERA_NOT_CONFIGURED", "Service unavailable", "hedera verification is not configured")
 			return
 		}
@@ -247,7 +264,7 @@ func (h *Handlers) RegisterAddress(w http.ResponseWriter, r *http.Request) {
 			httpx.BadRequest(w, r, "INVALID_BODY", "hexPubKey is required for hedera registrations")
 			return
 		}
-		addr, err := h.svc.RegisterHederaAddress(r.Context(), p.UserID, accountID, req.Address, req.HexPubKey, h.hederaVerifier)
+		addr, err := h.svc.RegisterHederaNetworkAddress(r.Context(), p.UserID, accountID, req.Address, req.HexPubKey, network, verifier)
 		if err != nil {
 			switch {
 			case errors.Is(err, store.ErrNotFound):
@@ -271,4 +288,11 @@ func (h *Handlers) RegisterAddress(w http.ResponseWriter, r *http.Request) {
 	default:
 		httpx.BadRequest(w, r, "INVALID_BODY", "unsupported networkFamily")
 	}
+}
+
+func addressNetwork(a *store.Address) string {
+	if a.NetworkFamily == store.FamilyHedera && a.Network == "" {
+		return "testnet"
+	}
+	return a.Network
 }

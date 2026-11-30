@@ -1,29 +1,37 @@
 'use client';
 import { useState } from 'react';
-import { useRouter } from 'next/navigation';
+import Link from 'next/link';
+import { useSearchParams } from 'next/navigation';
 import { useQueryClient } from '@tanstack/react-query';
-import { ChevronRight, Globe, Server, Timer, Trash2 } from 'lucide-react';
+import { ChevronRight, Globe, Server, Timer, Trash2, Shield } from 'lucide-react';
 import { registry } from '@/lib/chains';
 import { useServerNetworks } from '@/lib/hooks';
-import { forgetDevice } from '@/lib/api';
-import { toast, useMeta, useSession } from '@/lib/store';
-import { reportEvent } from '@/lib/sync';
+import { toast, useMeta } from '@/lib/store';
 import { vault } from '@/lib/vault-client';
 import { Button } from '@/components/ui/button';
 import { Sheet } from '@/components/ui/sheet';
 import { NetworkDot } from '@/components/wallet/network-sheet';
+import { RemoveWalletSheet } from '@/features/security/remove-wallet-sheet';
+import { sharedDeviceHref } from '@/lib/wallet-navigation';
 import { GasServiceSection } from '@/features/gas-service/gas-service-account';
 
 const LOCK_OPTIONS = [1, 5, 15, 30, 60];
 
 export default function SettingsPage() {
+  const params = useSearchParams();
+  const shared = params.get('mode') === 'shared';
+  const securityHref = shared
+    ? sharedDeviceHref('/security', params.get('wallet') ?? undefined)
+    : '/security';
   const autoLock = useMeta((s) => s.autoLockMinutes);
   const setAutoLock = useMeta((s) => s.setAutoLockMinutes);
   const customRpc = useMeta((s) => s.customRpc);
-  const server = useServerNetworks().data;
-  // Until the server answers, assume every registry entry is proxied rather than
-  // warning about all of them.
-  const proxied = new Set(server ? server.networks.map((n) => n.id) : registry.all().map((n) => n.id));
+  const serverQuery = useServerNetworks();
+  const server = serverQuery.data;
+  // Availability metadata is shown separately from connection health.
+  const proxied = new Set(
+    server ? server.networks.map((n) => n.id) : registry.all().map((n) => n.id),
+  );
   const [rpcSheet, setRpcSheet] = useState<string | null>(null);
   const [wipe, setWipe] = useState(false);
 
@@ -31,6 +39,21 @@ export default function SettingsPage() {
     <>
       <h1 className="mb-6 mt-2 text-2xl font-bold">Settings</h1>
 
+      <Group title="Security & recovery">
+        <Link
+          href={securityHref}
+          className="flex min-h-14 items-center gap-3 px-4 py-3.5 hover:bg-surface-hover"
+        >
+          <Shield size={18} className="text-primary" />
+          <span className="flex-1">
+            <span className="block font-medium">Password, backups & devices</span>
+            <span className="block text-xs text-muted">
+              Manage recovery and protect access to this wallet.
+            </span>
+          </span>
+          <ChevronRight size={18} />
+        </Link>
+      </Group>
       <Group title="General">
         <Row icon={<Globe size={18} />} label="Currency" value="USD" />
         <div className="flex items-center gap-3 px-4 py-3.5">
@@ -60,47 +83,65 @@ export default function SettingsPage() {
         </div>
       </Group>
 
-      <Group title="Networks" hint="By default, QD Wallet reaches networks through its own servers so provider keys stay private. You can use your own RPC instead.">
-        {registry.all().map((n) =>
-          n.family === 'bitcoin' ? (
-            // Bitcoin has no user-supplied node: the only supported backend is
-            // wallet-api's own Bitcoin Core, which holds no keys.
-            <div key={n.id} className="flex w-full items-center gap-3 px-4 py-3.5">
-              <NetworkDot network={n} size={24} />
-              <span className="flex-1">
-                <span className="block font-medium">{n.name}</span>
-                <span className="block truncate text-xs text-subtle">QD Wallet node · watch-only</span>
-              </span>
-            </div>
-          ) : (
-            <button key={n.id} type="button" onClick={() => setRpcSheet(n.id)} className="flex w-full items-center gap-3 px-4 py-3.5 text-left hover:bg-surface-hover">
-              <NetworkDot network={n} size={24} />
-              <span className="flex-1">
-                <span className="block font-medium">{n.name}</span>
-                <span className="block truncate text-xs text-subtle">
-                  {customRpc[n.id]
-                    ? `Custom RPC · ${new URL(customRpc[n.id]!).host}`
-                    : proxied.has(n.id)
-                      ? 'QD Wallet RPC'
-                      : 'Not proxied by wallet-api · needs your own RPC'}
+      <details className="mb-6 rounded-2xl border border-line p-4">
+        <summary className="cursor-pointer font-medium">Advanced network connections</summary>
+        <p className="my-3 text-sm text-muted">
+          Default connections are managed by QD Wallet. A custom connection is available for
+          Ethereum-compatible networks only.
+        </p>
+        <Group title="Networks">
+          {registry.all().map((n) =>
+            n.family !== 'evm' ? (
+              // Native chains use managed services; custom JSON-RPC controls are EVM-only.
+              <div key={n.id} className="flex w-full items-center gap-3 px-4 py-3.5">
+                <NetworkDot network={n} size={24} />
+                <span className="flex-1">
+                  <span className="block font-medium">{n.name}</span>
+                  <span className="block truncate text-xs text-subtle">
+                    {n.family === 'bitcoin'
+                      ? 'Managed Bitcoin connection'
+                      : 'Managed Hedera connection'}
+                  </span>
                 </span>
-              </span>
-              <ChevronRight size={18} className="text-subtle" />
-            </button>
-          ),
-        )}
-      </Group>
+              </div>
+            ) : (
+              <button
+                key={n.id}
+                type="button"
+                onClick={() => setRpcSheet(n.id)}
+                className="flex w-full items-center gap-3 px-4 py-3.5 text-left hover:bg-surface-hover"
+              >
+                <NetworkDot network={n} size={24} />
+                <span className="flex-1">
+                  <span className="block font-medium">{n.name}</span>
+                  <span className="block truncate text-xs text-subtle">
+                    {customRpc[n.id]
+                      ? `Custom RPC · ${new URL(customRpc[n.id]!).host}`
+                      : !server
+                        ? serverQuery.isError
+                          ? 'Connection status unavailable'
+                          : 'Checking default connection…'
+                        : proxied.has(n.id)
+                          ? 'Default connection configured'
+                          : 'Default unavailable · custom connection required'}
+                  </span>
+                </span>
+                <ChevronRight size={18} className="text-subtle" />
+              </button>
+            ),
+          )}
+        </Group>
+      </details>
 
-      {process.env.NEXT_PUBLIC_ENABLE_SHARED_WALLETS === 'true' && (
-      <div id="gas-service" className="scroll-mt-20">
-      <Group
-        title="Network & Gas"
-        hint="Shared-wallet transactions are submitted by QD Wallet’s gas service account, which pays the network fees. The shared smart account pays the transfer amounts."
-      >
-        <GasServiceSection />
-      </Group>
-      </div>
-
+      {shared && process.env.NEXT_PUBLIC_ENABLE_SHARED_WALLETS === 'true' && (
+        <div id="gas-service" className="scroll-mt-20">
+          <Group
+            title="Shared EVM network fees"
+            hint="Shared-wallet transactions are submitted by QD Wallet’s gas service account, which pays the network fees. The shared smart account pays the transfer amounts."
+          >
+            <GasServiceSection />
+          </Group>
+        </div>
       )}
 
       <Group title="About">
@@ -108,24 +149,40 @@ export default function SettingsPage() {
       </Group>
 
       <Group title="Danger zone">
-        <button type="button" onClick={() => setWipe(true)} className="flex w-full items-center gap-3 px-4 py-3.5 text-left text-danger hover:bg-danger-soft">
+        <button
+          type="button"
+          onClick={() => setWipe(true)}
+          className="flex w-full items-center gap-3 px-4 py-3.5 text-left text-danger hover:bg-danger-soft"
+        >
           <Trash2 size={18} />
           <span className="font-medium">Remove wallet from this device</span>
         </button>
       </Group>
 
       <RpcSheet networkId={rpcSheet} onClose={() => setRpcSheet(null)} />
-      <WipeSheet open={wipe} onOpenChange={setWipe} />
+      <RemoveWalletSheet open={wipe} onOpenChange={setWipe} />
     </>
   );
 }
 
-function Group({ title, hint, children }: { title: string; hint?: string; children: React.ReactNode }) {
+function Group({
+  title,
+  hint,
+  children,
+}: {
+  title: string;
+  hint?: string;
+  children: React.ReactNode;
+}) {
   return (
     <section className="mb-6">
-      <h2 className="mb-2 px-1 text-xs font-semibold uppercase tracking-wide text-subtle">{title}</h2>
+      <h2 className="mb-2 px-1 text-xs font-semibold uppercase tracking-wide text-subtle">
+        {title}
+      </h2>
       {hint && <p className="mb-2 px-1 text-[13px] text-muted">{hint}</p>}
-      <div className="divide-y divide-line overflow-hidden rounded-2xl border border-line bg-surface">{children}</div>
+      <div className="divide-y divide-line overflow-hidden rounded-2xl border border-line bg-surface">
+        {children}
+      </div>
     </section>
   );
 }
@@ -161,9 +218,14 @@ function RpcSheet({ networkId, onClose }: { networkId: string | null; onClose: (
       const isLocal = u.hostname === 'localhost' || u.hostname === '127.0.0.1';
       if (u.protocol !== 'https:' && !isLocal) throw new Error('Use an https:// URL');
       // Verify the RPC serves the expected chain before trusting it (chain id never comes from RPC for signing).
-      const res = await fetch(u, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'eth_chainId', params: [] }) });
+      const res = await fetch(u, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'eth_chainId', params: [] }),
+      });
       const j = (await res.json()) as { result?: string };
-      if (!j.result || parseInt(j.result, 16) !== evm.chainId) throw new Error(`This RPC is not for ${evm.name} (chain ${evm.chainId})`);
+      if (!j.result || parseInt(j.result, 16) !== evm.chainId)
+        throw new Error(`This RPC is not for ${evm.name} (chain ${evm.chainId})`);
       setCustomRpc(evm.id, u.toString());
       void qc.invalidateQueries();
       toast.success('Custom RPC saved');
@@ -176,7 +238,12 @@ function RpcSheet({ networkId, onClose }: { networkId: string | null; onClose: (
   };
 
   return (
-    <Sheet open={!!evm} onOpenChange={(o) => !o && onClose()} title={evm ? `${evm.name} RPC` : ''} description="A custom RPC sees your addresses and IP. Only use one you trust.">
+    <Sheet
+      open={!!evm}
+      onOpenChange={(o) => !o && onClose()}
+      title={evm ? `${evm.name} RPC` : ''}
+      description="A custom RPC sees your addresses and IP. Only use one you trust."
+    >
       <label htmlFor="rpc-url" className="mb-1.5 block text-sm font-medium">
         RPC URL
       </label>
@@ -208,38 +275,6 @@ function RpcSheet({ networkId, onClose }: { networkId: string | null; onClose: (
           Save
         </Button>
       </div>
-    </Sheet>
-  );
-}
-
-function WipeSheet({ open, onOpenChange }: { open: boolean; onOpenChange: (o: boolean) => void }) {
-  const router = useRouter();
-  const [confirm, setConfirm] = useState('');
-  const [busy, setBusy] = useState(false);
-  return (
-    <Sheet open={open} onOpenChange={onOpenChange} title="Remove wallet?" description="The encrypted wallet will be deleted from this browser. You can only restore it with your recovery phrase.">
-      <label htmlFor="wipe" className="mb-2 block text-sm">
-        Type <strong>REMOVE</strong> to confirm
-      </label>
-      <input id="wipe" value={confirm} onChange={(e) => setConfirm(e.target.value)} autoComplete="off" className="mb-4 h-12 w-full rounded-xl border border-line-strong bg-surface px-4 outline-none focus:border-primary" />
-      <Button
-        variant="danger"
-        block
-        size="lg"
-        disabled={confirm !== 'REMOVE'}
-        loading={busy}
-        onClick={async () => {
-          setBusy(true);
-          await reportEvent('wallet_wiped');
-          await forgetDevice();
-          await vault.call('wipe');
-          useMeta.getState().reset();
-          useSession.getState().set({ status: 'no-vault', backedUp: true });
-          router.replace('/onboarding');
-        }}
-      >
-        Remove wallet
-      </Button>
     </Sheet>
   );
 }

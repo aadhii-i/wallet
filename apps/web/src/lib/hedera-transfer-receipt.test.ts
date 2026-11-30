@@ -49,6 +49,8 @@ vi.mock('@hashgraph/sdk', () => {
     addHbarTransfer() {
       return this;
     }
+    setMaxTransactionFee() { return this; }
+    setTransactionMemo() { return this; }
     setNodeAccountIds() {
       return this;
     }
@@ -75,6 +77,7 @@ vi.mock('@hashgraph/sdk', () => {
     close() {
       h.close();
     }
+    static forMainnet() { return new Client(); }
     static forTestnet() {
       return new Client();
     }

@@ -6,11 +6,16 @@ import { createBitcoinDataSource } from './bitcoin-api';
 // Mock the API client
 vi.mock('./api', () => ({
   getApi: vi.fn(async () => ({
+    btcIdentity: vi.fn(async () => ({
+      genesis: '00000000da84f2bafbbc53dee25a72ae507ff4914b867c565be350b0da8bf043',
+    })),
     btcUtxos: vi.fn(async (_chain: string, _address: string) => ({
       utxos: mockUtxos,
     })),
     btcFees: vi.fn(async () => ({
       fees: {
+        live: true,
+        capped: false,
         low: 1,
         market: 5,
         aggressive: 10,
@@ -107,16 +112,34 @@ describe('bitcoin-api', () => {
         const expectedScriptPubKey = scriptPubKeyHex(address);
 
         mockUtxos = [
-          { txid: 'tx1', vout: 0, value: '1000', scriptPubKey: '', confirmations: 1 },
-          { txid: 'tx2', vout: 1, value: '2000', scriptPubKey: '', confirmations: 2 },
-          { txid: 'tx3', vout: 0, value: '3000', scriptPubKey: '', confirmations: 3 },
+          {
+            txid: 'tx1',
+            vout: 0,
+            value: '1000',
+            scriptPubKey: '',
+            confirmations: 1,
+          },
+          {
+            txid: 'tx2',
+            vout: 1,
+            value: '2000',
+            scriptPubKey: '',
+            confirmations: 2,
+          },
+          {
+            txid: 'tx3',
+            vout: 0,
+            value: '3000',
+            scriptPubKey: '',
+            confirmations: 3,
+          },
         ];
 
         const dataSource = createBitcoinDataSource('testnet4');
         const utxos = await dataSource.getUtxos(address);
 
         // All should have the exact same scriptPubKey reference
-        expect(utxos.every(u => u.scriptPubKey === expectedScriptPubKey)).toBe(true);
+        expect(utxos.every((u) => u.scriptPubKey === expectedScriptPubKey)).toBe(true);
       });
 
       it('should preserve blockHeight when present', async () => {

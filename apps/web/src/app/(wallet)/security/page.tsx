@@ -30,6 +30,7 @@ export default function SecurityPage() {
           <div className="flex-1">
             <h2 className="font-semibold">Recovery phrase</h2>
             <p className="text-sm text-muted">{backedUp ? 'Backed up. Keep it offline and private.' : 'Not backed up yet. Back it up to avoid losing access.'}</p>
+            <p className="mt-2 text-xs text-muted">Restores individual wallet keys. Shared signing also needs each participant’s encrypted share backup and registered device access. A phrase alone does not restore shared signing.</p>
           </div>
         </div>
         <Button variant="secondary" block className="mt-4" onClick={() => setReveal(true)}>

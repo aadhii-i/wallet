@@ -13,7 +13,7 @@ import { OnboardingFrame, PasswordInput, StrengthMeter } from '@/features/onboar
 import { stepVariants, t } from '@/components/ui/motion';
 
 const POINTS = [
-  { icon: Lock, title: 'Your recovery phrase is your wallet', body: '12 secret words that can restore your wallet on any device. Anyone who has them can take your funds.' },
+  { icon: Lock, title: 'Protect your recovery phrase', body: '12 secret words restore your individual wallet keys. Anyone who has them can take funds controlled by those keys. Shared wallets additionally need signing-share backups and device recovery.' },
   { icon: EyeOff, title: 'Keep it offline and private', body: 'Write it down on paper. Never type it into a website, share it, or store it in screenshots or cloud notes.' },
   { icon: ShieldAlert, title: 'We can’t recover it for you', body: 'QD Wallet never has your phrase. If you lose it and this device, your funds cannot be recovered.' },
 ];

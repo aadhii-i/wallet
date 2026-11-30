@@ -103,7 +103,7 @@ describe('getHistory', () => {
     const ds = createHederaDataSource('0.0.12345');
     const page = await ds.getHistory();
     // First page passes no cursor through to the API client.
-    expect(mockHederaHistory).toHaveBeenCalledWith('0.0.12345', undefined);
+    expect(mockHederaHistory).toHaveBeenCalledWith('0.0.12345', undefined, 'testnet');
     expect(page.items).toEqual([sampleItem]);
     expect(page.nextCursor).toBe('page-2');
   });
@@ -112,7 +112,7 @@ describe('getHistory', () => {
     mockHederaHistory.mockResolvedValue({ items: [], nextCursor: 'page-3' });
     const ds = createHederaDataSource('0.0.12345');
     const page = await ds.getHistory('page-2');
-    expect(mockHederaHistory).toHaveBeenCalledWith('0.0.12345', 'page-2');
+    expect(mockHederaHistory).toHaveBeenCalledWith('0.0.12345', 'page-2', 'testnet');
     expect(page.nextCursor).toBe('page-3');
   });
 
@@ -120,7 +120,7 @@ describe('getHistory', () => {
     mockHederaHistory.mockResolvedValue({ items: [] });
     const ds = createHederaDataSource('0.0.12345');
     const page = await ds.getHistory();
-    expect(mockHederaHistory).toHaveBeenCalledWith('0.0.12345', undefined);
+    expect(mockHederaHistory).toHaveBeenCalledWith('0.0.12345', undefined, 'testnet');
     expect(page.items).toEqual([]);
     expect(page.nextCursor).toBeUndefined();
   });
@@ -130,4 +130,16 @@ describe('getHistory', () => {
     const ds = createHederaDataSource('0.0.12345');
     await expect(ds.getHistory()).rejects.toMatchObject({ status: 500 });
   });
+});
+
+
+describe('Hedera mainnet data routing',()=>{
+ it('keeps identical account numbers on separate network requests',async()=>{
+  mockHederaBalance.mockResolvedValue({tinybars:'9007199254740993'});
+  const main=createHederaDataSource('0.0.123','mainnet');
+  expect(await main.getBalance()).toBe(9007199254740993n);
+  expect(mockHederaBalance).toHaveBeenCalledWith('0.0.123','mainnet');
+  await createHederaDataSource('0.0.123','testnet').getBalance();
+  expect(mockHederaBalance).toHaveBeenLastCalledWith('0.0.123','testnet');
+ });
 });

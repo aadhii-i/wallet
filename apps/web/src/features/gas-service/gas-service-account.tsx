@@ -84,7 +84,7 @@ export function GasServiceSection() {
   if (!chains.length || !cs || chainId === null) {
     return (
       <p className="px-4 py-3.5 text-sm text-subtle">
-        No gas service account is configured on this server. An operator sets one per network in the API’s secret configuration (RELAYER_PRIVATE_KEY_&lt;chainId&gt;).
+        Shared EVM transaction submission is unavailable. The service operator needs to enable the network fee service. Your wallet keys and funds remain under their existing control.
       </p>
     );
   }

@@ -22,8 +22,9 @@ export RELAYER_PRIVATE_KEY_11155111
 export GAS_LOW_BALANCE_WEI_11155111
 # Further server-side settings, exported only when .env sets them: the rollup
 # testnets (Base Sepolia, Arbitrum Sepolia, Polygon Amoy), Bitcoin and Hedera.
-SERVER_ENV := $(foreach c,84532 421614 80002,EVM_RPC_$(c) RELAYER_PRIVATE_KEY_$(c) GAS_LOW_BALANCE_WEI_$(c) HISTORY_PROVIDER_$(c)) \
-	HISTORY_PROVIDER_11155111 BTC_ESPLORA_URL BTC_NETWORK BTC_FEE_FLOOR_SAT_VB BTC_MAX_FEE_SAT_VB HEDERA_MIRROR_URL RPC_BACKGROUND_RPS
+SERVER_ENV := ENABLE_PUBLIC_MAINNET_UPSTREAMS $(foreach c,1 8453 42161 137,EVM_RPC_$(c) HISTORY_PROVIDER_$(c)) \
+	$(foreach c,84532 421614 80002,EVM_RPC_$(c) RELAYER_PRIVATE_KEY_$(c) GAS_LOW_BALANCE_WEI_$(c) HISTORY_PROVIDER_$(c)) \
+	HISTORY_PROVIDER_11155111 BTC_ESPLORA_URL BTC_NETWORK BTC_MAINNET_ESPLORA_URL BTC_TESTNET4_ESPLORA_URL BTC_FEE_FLOOR_SAT_VB BTC_MAX_FEE_SAT_VB HEDERA_MIRROR_URL HEDERA_MAINNET_MIRROR_URL RPC_BACKGROUND_RPS
 $(foreach v,$(SERVER_ENV),$(if $(filter-out undefined,$(origin $(v))),$(eval export $(v))))
 
 .PHONY: help install up down anvil api web build test test-ts test-go e2e e2e-shared lint typecheck fund contracts relayer-status

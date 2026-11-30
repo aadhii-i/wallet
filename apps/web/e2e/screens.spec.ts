@@ -21,7 +21,7 @@ for (const scheme of ['dark', 'light'] as const) {
     await page.getByLabel('Confirm password').fill(PW);
     await page.getByRole('button', { name: 'Import wallet' }).click();
     await page.getByRole('button', { name: 'Open wallet' }).click({ timeout: 30_000 });
-    await expect(page.getByLabel('Total balance')).toContainText('$', { timeout: 30_000 });
+    await expect(page.getByRole('region', { name: /^Balance on / })).toContainText('$', { timeout: 30_000 });
     await page.waitForTimeout(800);
     await shot('03-home');
     await page.getByRole('button', { name: /Account: / }).click();

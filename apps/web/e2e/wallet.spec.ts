@@ -21,6 +21,7 @@ async function openFromNav(page: Page, name: 'Settings' | 'Home') {
 
 async function useAnvilRpc(page: Page) {
   await openFromNav(page, 'Settings');
+  await page.getByText('Advanced network connections', { exact: true }).click();
   const row = page.getByRole('button', { name: /Localhost \(Anvil\)/ });
   // The row is server-rendered, so the click can land before React has hydrated and
   // go nowhere. Retry until the sheet actually opens instead of timing out blind.
@@ -118,7 +119,7 @@ test.describe('onboarding → receive → send', () => {
     // Fund from Anvil's unlocked account 0.
     await rpc('eth_sendTransaction', [{ from: ANVIL_ACCOUNT_0, to: address, value: '0xde0b6b3a7640000' }]); // 1 ETH
     await page.getByRole('button', { name: 'Refresh balances' }).click();
-    await expect(page.getByLabel('Total balance')).toContainText(/1(\.0+)? ETH|\$/, { timeout: 20_000 });
+    await expect(page.getByRole('region', { name: /^Balance on / })).toContainText(/1(\.0+)? ETH|\$/, { timeout: 20_000 });
 
     // Send 0.1 ETH
     await page.getByRole('link', { name: 'Send' }).click();
@@ -283,7 +284,7 @@ test.describe('full stack through wallet-api', () => {
     await selectAnvil(page);
 
     // Balance comes through the authenticated proxy (no custom RPC configured) and is valued in USD.
-    await expect(page.getByLabel('Total balance')).toContainText('$', { timeout: 30_000 });
+    await expect(page.getByRole('region', { name: /^Balance on / })).toContainText('$', { timeout: 30_000 });
     await expect(page.getByText(/QD services are unreachable/)).toHaveCount(0);
 
     await page.getByRole('link', { name: 'Send' }).click();

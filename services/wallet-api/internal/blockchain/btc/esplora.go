@@ -15,6 +15,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"math"
 	"net/http"
 	"strconv"
 	"strings"
@@ -44,8 +45,8 @@ type Esplora struct {
 	client *http.Client
 }
 
-// NewEsplora builds an Esplora client.  The base URL is normalised (trailing
-// slash removed, userinfo stripped so it cannot appear in log lines).
+// NewEsplora builds an Esplora client. The trailing slash is removed.
+// Treat the full URL as an operator credential and never log it.
 func NewEsplora(cfg EsploraConfig) *Esplora {
 	timeout := cfg.Timeout
 	if timeout <= 0 {
@@ -155,16 +156,16 @@ func (e *Esplora) GetFeeEstimates(ctx context.Context) (map[int]int64, error) {
 	out := make(map[int]int64, len(raw))
 	for k, v := range raw {
 		target, err := strconv.Atoi(k)
-		if err != nil {
+		if err != nil || target < 1 || target > 1008 {
 			continue
+		}
+		if v <= 0 || math.IsNaN(v) || math.IsInf(v, 0) || v >= float64(math.MaxInt64) {
+			return nil, fmt.Errorf("btc/esplora: invalid fee estimate")
 		}
 		// Round up so we never quote less than the actual rate.
 		sat := int64(v)
 		if float64(sat) < v {
 			sat++
-		}
-		if sat < 1 {
-			sat = 1
 		}
 		out[target] = sat
 	}

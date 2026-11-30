@@ -221,6 +221,138 @@ review, and performance evaluation.
 **References:** [Evidence record](evidence-2026-11-24.md),
 [integration checkpoint](../changes/2026-11-24-main-integration.md).
 
+## 27 November 2026 - Bitcoin network readiness
+
+**Problem:** Mainnet selection could expose a receiving address without a
+configured mainnet service. Missing live fees and shallow confirmation handling
+also prevented a reliable readiness assessment.
+
+**Delivered:** Separate mainnet/Testnet4 upstreams, genesis checks, blocked
+receiving for unavailable setups, current fee enforcement and network-specific
+confirmation tracking. Recovery browser coverage now includes both address
+types, an empty profile, interrupted submission and spending recovered change.
+
+**Contribution boundary:** Our follow-up to the individual Bitcoin integration.
+Adhil's shared-wallet custody and Raccoon design remain unchanged. Shared Bitcoin
+continues to require Testnet4.
+
+**Validation:** 555 workspace tests passed with 26 skipped using bounded
+concurrency and a twenty-second test budget; forty Bitcoin tests passed with
+Bitcoin Core regtest enabled; fourteen Bitcoin browser cases, type checks,
+four shared-wallet regression cases, production build and backend checks passed.
+Public network checks were read-only.
+
+**Limitations:** Public-chain payment evidence, independent security review,
+advanced recovery, conflict/reorganization handling and fee replacement remain
+pending. Native Bitcoin signatures are not post-quantum secure.
+
+**Next:** An explicitly approved funded Testnet4 receive/send/change/restore
+journey before considering real-fund use.
+
+**References:** [Change record](../changes/2026-11-27-bitcoin-readiness.md),
+[design decision](../adr/0025-bitcoin-network-readiness.md).
+
+## 30 November 2026 - Integration of Adhil's share backup and testnet beta work
+
+**Problem:** Adhil's new branch needed to be combined with our uncommitted
+Bitcoin readiness work without losing either contribution.
+
+**Delivered:** Integrated all five incoming commits through `da263dc` from
+`feat/share-backup-and-testnet-beta`. These add encrypted participant-share
+keyfiles, testnet-only production relayer configuration, single-origin web/API
+serving, explicit history-provider failures and test tooling improvements.
+Resolved the overlapping configuration block by retaining both web serving
+and our separate Bitcoin network upstreams. Preserved the local Bitcoin work.
+
+**Contribution boundary:** Adhil implemented the incoming features. Our work at
+this checkpoint is integration, conflict resolution and combined validation;
+it does not reattribute his backup or deployment implementation to us.
+
+**Validation:** 570 workspace tests passed with 26 skipped, using bounded
+concurrency and a twenty-second test budget. All twelve type-check tasks, the
+seventeen-route production build, backend tests, race checks and static analysis
+passed. Browser checks passed for three-device shared Bitcoin signing and
+five-participant provisioning with automatic backup, separate-password export,
+wrong-password rejection and share restoration after deleting the share store.
+Bitcoin chain responses were simulated; no public funds were used.
+
+**Limitations:** Share-file recovery currently requires the participant's
+registered device identity to remain available. It does not replace native
+Bitcoin/Hedera policy-and-transaction backups or complete device-loss recovery.
+No hosted deployment, public transaction, new commit or push was performed.
+
+**Next:** Complete authorized public Testnet verification and remaining device
+authorization recovery, security review and operational release gates.
+
+## 30 November 2026 — Individual mainnet support
+
+**Problem:** Individual mainnet availability depended on missing operator settings,
+and Hedera's personal flows assumed Testnet, including account-link storage.
+
+**Delivered:** Added the approved individual mainnet provider profile for Ethereum,
+Base, Arbitrum One, Polygon PoS, Bitcoin and Hedera. Added ledger-scoped Hedera
+registration and recovery metadata, mainnet read/send/create routing, exact tinybar
+reads, worker transaction validation and network-bound confirmation. Kept shared
+mainnet restrictions in place. Added the
+[implementation record](../changes/2026-11-30-individual-mainnet-support.md) and
+[current release checklist](../operations/wallet-release-checklist.md).
+
+**Contribution boundary:** The EVM and Bitcoin network descriptors and adapters,
+Adhil's shared-wallet architecture and existing Raccoon work were inherited.
+This milestone extends individual-network availability and the missing personal
+Hedera mainnet path; it does not change shared custody or claim native post-quantum
+transactions.
+
+**Validation:** Workspace tests, type checks and production build; backend tests,
+race checks and static analysis; disposable PostgreSQL migration through version
+18 and cross-ledger registrations; simulated desktop/mobile network selection and
+Hedera link isolation. Read-only public providers returned the expected EVM chain
+IDs and live data; Hedera mirror and both Bitcoin network readiness probes replied.
+Public transaction execution was not performed.
+
+**Limitations:** Public provider availability is not a guarantee. EVM history needs
+its own configured provider. Shared wallets stay testnet-only; funded transaction
+verification, full device-loss recovery, independent security review and deployment
+validation remain release gates. Native individual signatures remain classical.
+
+**Next:** Complete approved funded testnet workflows and the documented recovery,
+security and operational release checks before mainnet transaction verification.
+
+## 30 November 2026 — Wallet usability and recovery safeguards
+
+**Problem:** Customer review found covered phone confirmation controls, unsafe
+recovery wording before removal, confusing asset/payment navigation and technical
+setup controls exposed as ordinary tasks.
+
+**Delivered:** Focused payment screens, a wider desktop home, network-scoped
+balance labels, asset details/search, guided Hedera linking with an advanced
+reviewed creation path, clearer shared payment labels and a setup checklist.
+Added membership and local-record checks before removal, plus an independent
+worker refusal to erase protected signing evidence. See the
+[implementation and limitations](../changes/2026-11-30-wallet-usability-and-recovery-guards.md).
+
+**Contribution boundary:** This extends the existing individual and shared UI.
+It preserves Adhil's membership, Raccoon provisioning and signing architecture,
+and the native chain custody and testnet guards. It does not claim to solve
+complete device-loss authorization or provide a new external-payer custody model.
+
+**Validation:** 603 workspace tests passed with 26 skipped; all twelve type-check
+tasks and the seventeen-route build passed. Browser verification passed across
+32 scenarios, including phone/laptop removal and restoration, Bitcoin recovery,
+mainnet selection, three screen sizes for wallet-mode state preservation, and
+shared Bitcoin, Hedera and EVM signing. Chain responses were simulated for the
+native chains; EVM execution used isolated local Anvil. A changed-file secret scan
+passed. Blockchain regression evidence is recorded with the implementation.
+No public transaction was submitted.
+
+**Limitations:** Shared or retained Bitcoin signing records conservatively block
+removal. The advanced Hedera separate-payer creation path still accepts an external
+payer key. Independent security review, public testnet journeys and Android device
+validation remain separate release work.
+
+**Next:** Complete the remaining recovery and release verification gates, then
+validate the simplified journeys with representative users on real devices.
+
 ## Entry format for subsequent milestones
 
 Use a dated heading and the same six fields: Problem, Delivered, Contribution

@@ -594,7 +594,7 @@ export function SigningPanel({ wallet, proposal: p }: { wallet: SharedWallet; pr
       {ex?.status === 'confirmed' && <TransactionReceiptCard wallet={wallet} proposal={p} verifiedOnDevice={localVerified} />}
       {sessionFailed && <p className="mt-1 text-danger">Signing failed: {FAIL_REASON[s!.failureReason] ?? s!.failureReason}. No signature was produced.</p>}
       {iAmSigner && !local.usable && (lc === 'awaiting_signers' || lc === 'signing') && (
-        <p className="mt-1 text-warning">You are a selected signer: unlock key-share storage on this device (Threshold key card) to take part.</p>
+        <p className="mt-1 text-warning">You are a selected signer: unlock signing-share storage in Group signing security to take part.</p>
       )}
       {iAmSigner && participating && (lc === 'awaiting_signers' || lc === 'signing') && <p className="mt-1 text-subtle">This device is taking part automatically; keep this page open.</p>}
       {iAmSigner && lc === 'signing_failed' && local.usable && (

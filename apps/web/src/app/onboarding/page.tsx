@@ -18,7 +18,7 @@ export default function Welcome() {
           <ShieldCheck size={64} className="relative text-primary" strokeWidth={1.6} />
         </div>
         <h1 className="text-center text-3xl font-bold tracking-tight">Welcome to QD Wallet</h1>
-        <p className="mx-auto mt-3 max-w-xs text-center text-muted">A self-custody wallet for Ethereum and EVM networks. Only you control your keys.</p>
+        <p className="mx-auto mt-3 max-w-sm text-center text-muted">Manage Ethereum, Base, Arbitrum, Polygon, Bitcoin and Hedera. Use an individual wallet or approve payments together in a shared wallet.</p>
         <ul className="mx-auto mt-8 space-y-3 text-sm">
           <li className="flex items-center gap-3">
             <KeyRound size={18} className="text-primary" /> Keys are created and stay on this device

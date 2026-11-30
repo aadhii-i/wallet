@@ -1,3 +1,4 @@
+import type { HederaChain } from '@qd/blockchain';
 import { ApiError } from '@qd/rpc';
 import type { ApiAccount, ApiWallet } from '@qd/shared-types';
 
@@ -247,20 +248,22 @@ export function findRemoteAccount(
 
 /** Reads the linked Hedera Account ID for a resolved HD index. */
 export function readLinkedHederaAccount(
-  ids: Record<number, string> | undefined,
+  ids: Record<string, string> | undefined,
   hdIndex: number | undefined,
+  chain: HederaChain = 'testnet',
 ): string | undefined {
   if (hdIndex === undefined) return undefined;
-  return ids?.[hdIndex];
+  return ids?.[chain === 'mainnet' ? `mainnet|${hdIndex}` : hdIndex];
 }
 
 /** Writes a linked Hedera Account ID under the resolved HD index. */
 export function withLinkedHederaAccount(
-  ids: Record<number, string>,
+  ids: Record<string, string>,
   hdIndex: number,
   accountId: string,
-): Record<number, string> {
-  return { ...ids, [hdIndex]: accountId };
+  chain: HederaChain = 'testnet',
+): Record<string, string> {
+  return { ...ids, [chain === 'mainnet' ? `mainnet|${hdIndex}` : hdIndex]: accountId };
 }
 
 /** Normalizes a compressed public key for comparison (lowercase, no 0x). */

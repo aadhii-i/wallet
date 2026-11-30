@@ -40,6 +40,8 @@ import { NetworkDot } from '@/components/wallet/network-sheet';
 import { stepVariants, t } from '@/components/ui/motion';
 import { ErrorPanel, ReviewRow, RiskList, StatusView, tierLabel } from './send-flow';
 import { BitcoinSavedPayments } from './bitcoin-saved-payments';
+import { useBitcoinReadiness } from '@/lib/use-bitcoin-readiness';
+import { checkBitcoinReadiness } from '@/lib/bitcoin-readiness';
 
 type Step = 'recipient' | 'amount' | 'review';
 const ORDER: Step[] = ['recipient', 'amount', 'review'];
@@ -58,6 +60,7 @@ export function BitcoinSendFlow({ network }: { network: BitcoinNetwork }) {
   const account = useSelectedAccount();
   const addressType = useMeta(s => s.btcAddressType);
   const from = useAccountAddress();
+  const readiness = useBitcoinReadiness(network.bitcoin.chain);
   const { valued } = useValuedHoldings(from);
 
   const [step, setStep] = useState<Step>('recipient');
@@ -93,6 +96,10 @@ export function BitcoinSendFlow({ network }: { network: BitcoinNetwork }) {
 
   return (
     <div className="flex min-h-[calc(100dvh-120px)] flex-col">
+      {!readiness.ready && !submitting && <section className="mb-3 rounded-xl border border-line bg-surface p-3" aria-label="Bitcoin network check">
+        <p role="status" className="text-sm text-muted">{readiness.isFetching ? `Checking ${network.name}…` : 'The network or current fees could not be verified. Your draft is kept; signing requires a fresh successful check.'}</p>
+        <Button size="sm" variant="secondary" disabled={readiness.isFetching} onClick={() => void readiness.refetch()}>Retry network check</Button>
+      </section>}
       {!submitting && <BitcoinSavedPayments key={`${network.id}|${from}`} account={account.index} from={from} network={network} addressType={addressType} />}
       {!submitting && (
         <div className="mb-4 flex items-center justify-between">
@@ -480,6 +487,7 @@ function ReviewAndSend(props: {
     props.onStatus();
     let signed;
     try {
+      await checkBitcoinReadiness(network.bitcoin.chain);
       await adapter.revalidate(prepared.unsigned);
       const sig = await vault.call('sign', {
         account: { id: props.accountApiId ?? `hd-${props.accountIndex}`, hdIndex: props.accountIndex },

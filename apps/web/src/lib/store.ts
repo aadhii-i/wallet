@@ -45,7 +45,7 @@ interface MetaState {
   /** `${networkId}|${addressType}` → the backend already watches this descriptor. */
   btcWatchRegistered: Record<string, boolean>;
   /** hdIndex → Hedera Account ID (shard.realm.num). No key material. */
-  hederaAccountIds: Record<number, string>;
+  hederaAccountIds: Record<string, string>;
 
   setNonces(n: Record<string, number>): void;
   setAccounts(accounts: AccountMeta[]): void;
@@ -63,7 +63,7 @@ interface MetaState {
   setBtcAddressType(t: BitcoinAddressType): void;
   setBtcAddress(key: string, address: string): void;
   setBtcWatchRegistered(key: string, registered: boolean): void;
-  setHederaAccountId(hdIndex: number, accountId: string): void;
+  setHederaAccountId(hdIndex: number, accountId: string, chain?: 'mainnet' | 'testnet'): void;
   reset(): void;
 }
 
@@ -83,7 +83,7 @@ const initial = {
   btcAddressType: 'p2wpkh' as BitcoinAddressType,
   btcAddresses: {} as Record<string, string>,
   btcWatchRegistered: {} as Record<string, boolean>,
-  hederaAccountIds: {} as Record<number, string>,
+  hederaAccountIds: {} as Record<string, string>,
 };
 
 export const useMeta = create<MetaState>()(
@@ -124,8 +124,8 @@ export const useMeta = create<MetaState>()(
         set((s) => ({ btcAddresses: { ...s.btcAddresses, [key]: address } })),
       setBtcWatchRegistered: (key, registered) =>
         set((s) => ({ btcWatchRegistered: { ...s.btcWatchRegistered, [key]: registered } })),
-      setHederaAccountId: (hdIndex, accountId) =>
-        set((s) => ({ hederaAccountIds: withLinkedHederaAccount(s.hederaAccountIds, hdIndex, accountId) })),
+      setHederaAccountId: (hdIndex, accountId, chain) =>
+        set((s) => ({ hederaAccountIds: withLinkedHederaAccount(s.hederaAccountIds, hdIndex, accountId, chain) })),
       // Network choice and custom RPCs are device preferences, not wallet data:
       // creating or restoring a wallet must not silently move the user to another chain.
       reset: () => set((s) => ({ ...initial, networkId: s.networkId, customRpc: s.customRpc })),

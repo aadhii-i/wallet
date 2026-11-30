@@ -84,7 +84,7 @@ export function SharedHome({ onOpen }: { onOpen: (view: SharedView, asset?: Shar
           onClick={() => onOpen('requests')}
           className="flex min-h-12 items-center justify-center gap-2 rounded-full bg-primary px-3 text-sm font-semibold text-on-primary"
         >
-          <ArrowUpRight size={18} aria-hidden="true" /> Request payment
+          <ArrowUpRight size={18} aria-hidden="true" /> Send with approvals
         </button>
         <button
           type="button"
@@ -98,13 +98,13 @@ export function SharedHome({ onOpen }: { onOpen: (view: SharedView, asset?: Shar
         <h2 id="shared-assets-title" className="mb-3 font-semibold">
           Your assets
         </h2>
-        <div className="divide-y divide-line rounded-2xl border border-line bg-surface px-4">
+        <div className="grid gap-3 lg:grid-cols-3">
           {SHARED_ASSETS.map((item) => (
             <button
               key={item.id}
               type="button"
               onClick={() => onOpen('assets', item.id)}
-              className="flex min-h-20 w-full items-center gap-3 py-3 text-left"
+              className="flex min-h-24 w-full items-center gap-3 rounded-2xl border border-line bg-surface p-4 text-left hover:bg-surface-hover"
               aria-label={`Open ${item.name}`}
             >
               <span

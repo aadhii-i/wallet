@@ -15,12 +15,16 @@ export function AssetList({
   error,
   onRetry,
   onSelect,
+  includeZeroBalances = false,
+  emptyHint = true,
 }: {
   valued: ValuedHolding[] | undefined;
   loading: boolean;
   error: boolean;
   onRetry: () => void;
   onSelect?: (h: ValuedHolding) => void;
+  includeZeroBalances?: boolean;
+  emptyHint?: boolean;
 }) {
   const hidden = useMeta((s) => s.hideBalances);
 
@@ -47,7 +51,9 @@ export function AssetList({
         <AlertCircle className="text-warning" size={28} />
         <div>
           <p className="font-semibold">Couldn’t load balances</p>
-          <p className="text-sm text-muted">The network didn’t respond. Your funds are not affected.</p>
+          <p className="text-sm text-muted">
+            The network didn’t respond. Your funds are not affected.
+          </p>
         </div>
         <Button variant="secondary" size="sm" onClick={onRetry}>
           Try again
@@ -56,12 +62,19 @@ export function AssetList({
     );
   }
 
-  const list = (valued ?? []).filter((h) => h.asset.kind === 'native' || (h.balance ?? 0n) > 0n);
+  const list = (valued ?? []).filter(
+    (h) => includeZeroBalances || h.asset.kind === 'native' || (h.balance ?? 0n) > 0n,
+  );
 
   return (
     <ul>
       {list.map((h, i) => (
-        <motion.li key={h.asset.id} initial={{ opacity: 0, y: 6 }} animate={{ opacity: 1, y: 0 }} transition={{ ...t.base, delay: i * 0.03 }}>
+        <motion.li
+          key={h.asset.id}
+          initial={{ opacity: 0, y: 6 }}
+          animate={{ opacity: 1, y: 0 }}
+          transition={{ ...t.base, delay: i * 0.03 }}
+        >
           <button
             type="button"
             onClick={() => onSelect?.(h)}
@@ -71,17 +84,27 @@ export function AssetList({
             <span className="min-w-0 flex-1">
               <span className="flex items-center gap-1.5 font-semibold">
                 {h.asset.name}
-                {!h.asset.verified && <span className="rounded bg-warning-soft px-1.5 text-[10px] font-semibold text-warning">Unverified</span>}
+                {!h.asset.verified && (
+                  <span className="rounded bg-warning-soft px-1.5 text-[10px] font-semibold text-warning">
+                    Unverified
+                  </span>
+                )}
               </span>
               <span className="tabular block text-sm text-muted">
-                {hidden ? '••••' : h.balance === null ? '—' : `${formatDisplay(h.balance, h.asset.decimals)} ${h.asset.symbol}`}
+                {hidden
+                  ? '••••'
+                  : h.balance === null
+                    ? '—'
+                    : `${formatDisplay(h.balance, h.asset.decimals)} ${h.asset.symbol}`}
               </span>
             </span>
-            <span className="tabular text-right font-semibold">{hidden ? '••••' : h.usdCents !== null ? formatUsdCents(h.usdCents) : ''}</span>
+            <span className="tabular text-right font-semibold">
+              {hidden ? '••••' : h.usdCents !== null ? formatUsdCents(h.usdCents) : ''}
+            </span>
           </button>
         </motion.li>
       ))}
-      {list.length === 1 && (list[0]?.balance ?? 0n) === 0n && (
+      {emptyHint && list.length === 1 && list[0]?.balance === 0n && (
         <li className="mt-2 rounded-2xl border border-dashed border-line px-4 py-5 text-center text-sm text-muted">
           Your wallet is empty. Tap <strong>Receive</strong> to get your address.
         </li>

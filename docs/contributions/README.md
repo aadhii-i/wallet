@@ -7,6 +7,7 @@ explicitly.
 
 ## Current review pack
 
+- [Bitcoin network readiness and confirmation handling](../changes/2026-11-27-bitcoin-readiness.md)
 - [Supervisor contribution report](QD-Wallet-Contribution-Report.md)
 - [Evidence and validation record](evidence-2026-11-24.md)
 - [Milestone log](milestone-log.md)
@@ -62,3 +63,10 @@ credit to the existing shared-wallet and cryptographic work.
 The [shared Hedera milestone](../changes/2026-11-26-shared-hedera.md) records our
 native HBAR threshold-custody extension, recovery work, verification results and
 remaining membership/release limits.
+
+The [individual mainnet milestone](../changes/2026-11-30-individual-mainnet-support.md)
+records the later provider and personal Hedera extension, its evidence and the
+[current release checklist](../operations/wallet-release-checklist.md).
+
+The [wallet usability milestone](../changes/2026-11-30-wallet-usability-and-recovery-guards.md)
+records the customer-review fixes and conservative removal protections.

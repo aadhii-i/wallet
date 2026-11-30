@@ -31,9 +31,9 @@ describe('hashPayload for hedera-transfer', () => {
     expect(hHedera).not.toBe(hEvm);
   });
 
-  it('produces the correct canonical string (hedera-transfer|{from}|{to}|{amount}|{bytes})', () => {
+  it('produces a canonical string bound to the selected ledger', () => {
     const canonical =
-      `hedera-transfer|${BASE_PAYLOAD.fromAccountId}|${BASE_PAYLOAD.toAccountId}` +
+      `hedera-transfer|testnet|${BASE_PAYLOAD.fromAccountId}|${BASE_PAYLOAD.toAccountId}` +
       `|${BASE_PAYLOAD.amountTinybars}|${BASE_PAYLOAD.transactionBytes}`;
     const expected = toHex(sha256(utf8ToBytes(canonical)));
     expect(hashPayload(BASE_PAYLOAD)).toBe(expected);
@@ -61,6 +61,13 @@ describe('hashPayload for hedera-transfer', () => {
     const h1 = hashPayload(BASE_PAYLOAD);
     const h2 = hashPayload({ ...BASE_PAYLOAD, transactionBytes: 'BQYHCA==' });
     expect(h1).not.toBe(h2);
+  });
+
+  it('cannot reuse a transfer approval on the other Hedera ledger', () => {
+    const testnet = hashPayload({ ...BASE_PAYLOAD, network: 'testnet' });
+    const mainnet = hashPayload({ ...BASE_PAYLOAD, network: 'mainnet' });
+    expect(testnet).toBe(hashPayload(BASE_PAYLOAD));
+    expect(mainnet).not.toBe(testnet);
   });
 });
 

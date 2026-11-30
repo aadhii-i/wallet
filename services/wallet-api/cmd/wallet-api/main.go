@@ -235,25 +235,26 @@ func run() error {
 	// --- Bitcoin (Esplora REST API) -----------------------------------------
 	// Bitcoin is off unless BTC_ESPLORA_URL is set. The server never holds
 	// spending keys: it only sees public addresses and signed transactions.
-	var btcSvc *btc.Service
-	if cfg.BTCEnabled() {
-		esplora := btc.NewEsplora(btc.EsploraConfig{
-			BaseURL: cfg.BTCEsploraURL,
-		})
-		btcSvc = btc.NewService(esplora, btc.Network(cfg.BTCNetwork), cfg.BTCFeeFloorSatVB, cfg.BTCMaxFeeSatVB, logger)
-		logger.Info("bitcoin support enabled",
-			slog.String("network", cfg.BTCNetwork),
-			slog.String("esplora", cfg.BTCEsploraURL),
-		)
+	btcServices := make(map[btc.Network]*btc.Service)
+	for network, upstream := range cfg.BitcoinUpstreams() {
+		chain := btc.Network(network)
+		esplora := btc.NewEsplora(btc.EsploraConfig{BaseURL: upstream})
+		btcServices[chain] = btc.NewService(esplora, chain, cfg.BTCFeeFloorSatVB, cfg.BTCMaxFeeSatVB, logger)
+		// Upstream URLs may contain credentials; log only the network label.
+		logger.Info("bitcoin support enabled", slog.String("network", network))
 	}
-	btcHandlers := btc.NewHandlers(btcSvc)
+	btcHandlers := btc.NewNetworkHandlers(btcServices)
 
 	// --- Hedera (Mirror Node REST API) -------------------------------------
 	// Hedera always wires up with the default public testnet Mirror Node unless
 	// HEDERA_MIRROR_URL overrides it.
 	hederaMirror := hedera.NewMirror(hedera.MirrorConfig{BaseURL: cfg.HederaMirrorURL})
 	hederaSvc := hedera.NewService(hederaMirror)
-	hederaHandlers := hedera.NewHandlers(hederaSvc)
+	var hederaMainnetSvc *hedera.Service
+	if cfg.HederaMainnetMirrorURL != "" {
+		hederaMainnetSvc = hedera.NewNetworkService(hedera.NewMirror(hedera.MirrorConfig{BaseURL: cfg.HederaMainnetMirrorURL}), "mainnet")
+	}
+	hederaHandlers := hedera.NewNetworkHandlers(map[string]*hedera.Service{"testnet": hederaSvc, "mainnet": hederaMainnetSvc})
 	// The migration coordinator has read-only chain access. Only participant
 	// browsers can authorize, sign and submit the reviewed native operations.
 	migrationSnapshot := ""
@@ -265,8 +266,8 @@ func run() error {
 		return err
 	}
 	var bitcoinReader nativecustody.BitcoinReader
-	if btcSvc != nil {
-		bitcoinReader = btcSvc
+	if testnet := btcServices[btc.NetworkTestnet4]; testnet != nil {
+		bitcoinReader = testnet
 	}
 	nativeMigrations := nativecustody.NewCoordinator(st, migrationRepo, bitcoinRelay, hederaRelay, bitcoinReader, hederaSvc)
 	bitcoinRelay.SetMigrationGuard(nativeMigrations.Guard("bitcoin"))
@@ -276,6 +277,9 @@ func run() error {
 	cookies := auth.CookieNames{Access: cfg.AccessCookieName(), Refresh: cfg.RefreshCookieName()}
 	authHandlers := auth.NewHandlers(authSvc, cfg.AllowedOrigins, cfg.CookieSecure, cookies, csrfKey, ipHashKey, cfg.TrustedProxies)
 	acctHandlers := account.NewHandlers(acctSvc, st, hederaSvc)
+	if hederaMainnetSvc != nil {
+		acctHandlers.SetHederaMainnetVerifier(hederaMainnetSvc)
+	}
 	sharedHandlers := sharedwallet.NewHandlers(sharedwallet.NewService(st))
 
 	// --- Shared-wallet relayer: submits verified Raccoon signatures to QdAccount.

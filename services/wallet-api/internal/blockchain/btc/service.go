@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -40,16 +41,22 @@ const (
 
 // Service holds the Bitcoin business logic backed by Esplora.
 type Service struct {
-	esplora  *Esplora
-	network  Network
-	feeFloor int64
-	feeMax   int64
-	logger   *slog.Logger
-	now      func() time.Time
+	esplora       *Esplora
+	network       Network
+	feeFloor      int64
+	feeMax        int64
+	logger        *slog.Logger
+	now           func() time.Time
+	identityMu    sync.Mutex
+	identityUntil time.Time
+	identityError error
 }
 
 // FeeQuote is the fees endpoint payload.  Rates are sat/vB.
 type FeeQuote struct {
+	// Live distinguishes current upstream data from legacy floor-only fallbacks.
+	Live       bool   `json:"live"`
+	Capped     bool   `json:"capped"`
 	Low        int64  `json:"low"`
 	Market     int64  `json:"market"`
 	Aggressive int64  `json:"aggressive"`
@@ -153,21 +160,23 @@ func (s *Service) FeeMax() int64 { return s.feeMax }
 //
 // /fee-estimates returns a map keyed by confirmation target (as a string)
 // with float64 sat/vB values.  We read targets 1, 6 and 1008 to build the
-// three tiers and clamp them into the configured [floor, max] band.
+// three tiers. The HTTP layer rejects missing data or rates above the operator
+// ceiling; the configured floor can raise a valid live estimate.
 func (s *Service) Fees(ctx context.Context) (FeeQuote, error) {
 	quote := FeeQuote{QuotedAt: s.now().UTC().Format(time.RFC3339)}
 
-	// Tip height — best-effort; a failure does not prevent fee quoting.
+	// Both chain height and estimates are required for a usable live quote.
 	if h, err := s.esplora.GetTipHeight(ctx); err != nil {
-		s.logger.Warn("bitcoin: tip height unavailable", slog.String("error", err.Error()))
+		s.logger.Warn("bitcoin: tip height unavailable", slog.String("network", string(s.network)))
 	} else {
 		quote.TipHeight = h
 	}
 
 	estimates, err := s.esplora.GetFeeEstimates(ctx)
 	if err != nil {
-		s.logger.Warn("bitcoin: fee estimates unavailable", slog.String("error", err.Error()))
-		// Fall back to the floor rate so the client can still build a transaction.
+		s.logger.Warn("bitcoin: fee estimates unavailable", slog.String("network", string(s.network)))
+		// Preserve the internal quote shape, but Live remains false. The HTTP
+		// layer must reject it rather than offer a floor-only transaction fee.
 		quote.Low = s.feeFloor
 		quote.Market = s.feeFloor
 		quote.Aggressive = s.feeFloor
@@ -177,6 +186,16 @@ func (s *Service) Fees(ctx context.Context) (FeeQuote, error) {
 	quote.Low = s.clampRate(rateForTarget(estimates, feeConfLow))
 	quote.Market = s.clampRate(rateForTarget(estimates, feeConfMarket))
 	quote.Aggressive = s.clampRate(rateForTarget(estimates, feeConfAggressive))
+	quote.Live = quote.TipHeight > 0
+	for _, target := range []int{feeConfLow, feeConfMarket, feeConfAggressive} {
+		rate := rateForTarget(estimates, target)
+		if rate <= 0 {
+			quote.Live = false
+		}
+		if rate > s.feeMax {
+			quote.Capped = true
+		}
+	}
 	return quote, nil
 }
 
@@ -193,7 +212,15 @@ func rateForTarget(estimates map[int]int64, target int) int64 {
 			return r
 		}
 	}
-	return 0 // signals "no estimate"; caller will clamp to floor
+	// A more urgent observed target is conservative for a slower request.
+	// Reuse actual upstream data, never invent a floor-only estimate.
+	closest, rate := 0, int64(0)
+	for t, r := range estimates {
+		if t < target && t > closest && r > 0 {
+			closest, rate = t, r
+		}
+	}
+	return rate
 }
 
 // clampRate confines a rate into [floor, max]; 0 (no estimate) becomes the
@@ -410,6 +437,9 @@ func (s *Service) Transaction(ctx context.Context, hash string) (*TxDetail, erro
 	if err != nil {
 		return nil, err // ErrTxNotFound propagates as-is
 	}
+	if !strings.EqualFold(tx.TxID, hash) {
+		return nil, errors.New("Bitcoin transaction identity mismatch")
+	}
 
 	detail := &TxDetail{
 		TxID:    tx.TxID,
@@ -417,13 +447,13 @@ func (s *Service) Transaction(ctx context.Context, hash string) (*TxDetail, erro
 		Inputs:  []TxInput{},
 		Outputs: []TxOutput{},
 	}
-	if detail.TxID == "" {
-		detail.TxID = hash
-	}
-
 	if tx.Status.Confirmed {
 		detail.Status = "confirmed"
-		detail.Confirmations = 1 // Esplora does not return a confirmation count
+		tip, err := s.esplora.GetTipHeight(ctx)
+		if err != nil || tx.Status.BlockHeight <= 0 || tip < tx.Status.BlockHeight {
+			return nil, errors.New("Bitcoin confirmation height unavailable or inconsistent")
+		}
+		detail.Confirmations = tip - tx.Status.BlockHeight + 1
 		if tx.Status.BlockHeight > 0 {
 			h := tx.Status.BlockHeight
 			detail.BlockHeight = &h

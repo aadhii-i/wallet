@@ -115,7 +115,7 @@ for (const viewport of [
       await expect(page.getByRole('heading', { name: 'Your assets', exact: true })).toBeVisible();
       await expect(
         page.getByRole('region', {
-          name: 'Threshold key',
+          name: 'Group signing security',
           includeHidden: true,
         }),
       ).toBeHidden();
@@ -134,8 +134,8 @@ for (const viewport of [
       await expect(page.getByRole('list', { name: 'Shared accounts' })).toContainText('Trip funds');
       await mainLink(page, 'Assets').click();
       await expect(page.getByRole('heading', { name: 'Balances & receive', exact: true })).toBeInViewport();
-      await mainLink(page, 'Requests').click();
-      await expect(page.getByRole('heading', { name: 'Payment requests', exact: true })).toBeInViewport();
+      await mainLink(page, 'Payments').click();
+      await expect(page.getByRole('heading', { name: 'Payments awaiting approval', exact: true })).toBeInViewport();
       const asset = page.getByRole('combobox', {
         name: 'Choose asset',
         exact: true,
@@ -167,7 +167,7 @@ for (const viewport of [
       await expect(asset).toHaveValue('evm');
       await expect(request.getByLabel('Amount (ETH)', { exact: true })).toHaveValue('0.1');
       await request.getByRole('button', { name: 'Review payment', exact: true }).click();
-      await page.getByRole('button', { name: 'Create payment request', exact: true }).click();
+      await page.getByRole('button', { name: 'Propose payment', exact: true }).click();
       const queued = page.getByRole('article', { name: /^Proposal: 0\.1 ETH to / });
       await expect(queued.getByText('0xdeadbeef', { exact: true })).toBeVisible();
       await expect(queued.getByText(/Limit 21000 gas/)).toBeVisible();
