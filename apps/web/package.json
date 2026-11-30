@@ -26,6 +26,7 @@
     "@qd/wallet-core": "workspace:*",
     "@radix-ui/react-dialog": "1.1.23",
     "@radix-ui/react-visually-hidden": "1.2.11",
+    "@serenity-kit/opaque": "1.1.0",
     "@tanstack/react-query": "5.103.2",
     "lucide-react": "1.48.0",
     "motion": "13.4.3",

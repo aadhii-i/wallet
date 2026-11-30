@@ -118,7 +118,31 @@ Rejected: `@cloudflare/opaque-ts` 0.7.5 (last release February 2022, a
 pre-RFC draft); `@dotrino/opaque` 0.1.x (weeks old, unvetted); any home-made
 Argon2id-plus-pepper scheme.
 
-**Step 0 gate:** a cross-implementation test registers with the TypeScript client
+**Step 0 result (30 November 2026): passed.**
+`internal/recovery/opaque_interop_test.go` (run with `OPAQUE_INTEROP=1`) drives
+the real browser library through `apps/web/scripts/opaque-interop.mjs` against
+the Go server: registration completes and the client sees the server's real
+public key; login with the right password verifies on the server with equal
+session keys on both sides; the export key is identical at registration and
+login; a wrong password and a mismatched server identity are both rejected.
+Facts fixed by the result:
+
+- **Context is empty.** The browser library exposes no context parameter, so
+  the Go configuration keeps `Context: nil`. Domain separation comes from the
+  identities: client = username, server = the web origin's host.
+- **The KSF runs only on the client.** Use `memory-constrained`
+  (Argon2id, RFC 9807's memory-constrained setting) as a fixed v1 constant.
+  `rfc-recommended` needs about 2 GiB of memory, which browsers and phones cannot
+  provide.
+- **OPRF keys are derived from the global seed and the user's id**, never the
+  username, so changing a username later does not change the OPRF key.
+- **Audit status:** `bytemare/opaque` states it has not been independently
+  audited. That must be addressed, along with the WebAssembly wrapper, before
+  mainnet.
+- Still to verify in step 9: the WebAssembly module loads under the per-page CSP
+  in a real browser.
+
+**Step 0 gate (as specified):** a cross-implementation test registers with the TypeScript client
 against the Go server and logs in, in both directions, with an identical
 configuration (ristretto255-SHA512 OPRF, 3DH, SHA-512, Argon2id KSF with fixed
 parameters, context `QDWallet-OPAQUE-v1`, server identity = the web origin,
