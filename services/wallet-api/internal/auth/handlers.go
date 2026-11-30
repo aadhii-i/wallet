@@ -131,6 +131,10 @@ func (h *Handlers) Register(w http.ResponseWriter, r *http.Request) {
 		httpx.Unauthorized(w, r, "INVALID_CHALLENGE", "Challenge origin/client type mismatch")
 		return
 	}
+	if !isAuthChallenge(challenge) {
+		httpx.Unauthorized(w, r, "INVALID_CHALLENGE", "Challenge was issued for another purpose")
+		return
+	}
 	pub, err := ParseSPKIPublicKeyB64URL(encodeB64(challenge.PublicKey))
 	if err != nil {
 		httpx.Unauthorized(w, r, "INVALID_CHALLENGE", "corrupt challenge")
@@ -188,6 +192,10 @@ func (h *Handlers) Login(w http.ResponseWriter, r *http.Request) {
 	}
 	if challenge.Origin != origin || challenge.ClientType != clientType {
 		httpx.Unauthorized(w, r, "INVALID_CHALLENGE", "Challenge origin/client type mismatch")
+		return
+	}
+	if !isAuthChallenge(challenge) {
+		httpx.Unauthorized(w, r, "INVALID_CHALLENGE", "Challenge was issued for another purpose")
 		return
 	}
 	pub, err := ParseSPKIPublicKeyB64URL(encodeB64(challenge.PublicKey))
@@ -372,7 +380,7 @@ func mapChallengeError(w http.ResponseWriter, r *http.Request, err error) {
 
 // writeSession sets the web cookies (if applicable) and writes the Session
 // JSON body per the transport rules in openapi.yaml.
-func (h *Handlers) writeSession(w http.ResponseWriter, r *http.Request, status int, res *SessionResult) {
+func (h *Handlers) writeSession(w http.ResponseWriter, r *http.Request, status int, res *SessionResult, extra ...map[string]any) {
 	clientType := r.Header.Get("X-QD-Client")
 	body := map[string]any{
 		"userId":          res.UserID.String(),
@@ -385,6 +393,11 @@ func (h *Handlers) writeSession(w http.ResponseWriter, r *http.Request, status i
 	} else {
 		h.setSessionCookies(w, res)
 		body["csrfToken"] = security.CSRFToken(h.csrfKey, res.SessionID.String())
+	}
+	for _, e := range extra {
+		for k, v := range e {
+			body[k] = v
+		}
 	}
 	httpx.WriteJSON(w, status, body)
 }
@@ -416,3 +429,8 @@ func (h *Handlers) clearSessionCookies(w http.ResponseWriter) {
 }
 
 func encodeB64(b []byte) string { return rawURLEncode(b) }
+
+// isAuthChallenge reports whether c was issued for login/register (not recovery).
+func isAuthChallenge(c *store.Challenge) bool {
+	return c.Purpose == "" || c.Purpose == store.ChallengePurposeAuth
+}

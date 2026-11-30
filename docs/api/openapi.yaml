@@ -98,6 +98,79 @@ paths:
         "400": { $ref: "#/components/responses/Problem" }
         "401": { $ref: "#/components/responses/Problem" }
         "409": { $ref: "#/components/responses/Problem" }
+  /v1/auth/recover/challenge:
+    post:
+      tags: [auth, recovery]
+      operationId: createRecoverChallenge
+      description: >-
+        ADR 0025 phrase recovery. Issues a single-use challenge bound to a NEW device key, the
+        recovery key derived from the user's recovery phrase, and the origin. Both keys sign
+        `message`, which is `QDWallet-Recover|v1|{origin}|{challengeId}|{nonce}|{issuedAt}|{sha256hex(deviceSpki)}|{sha256hex(recoverySpki)}`.
+      parameters: [{ $ref: "#/components/parameters/ClientType" }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [devicePublicKey, recoveryPublicKey]
+              properties:
+                devicePublicKey: { type: string, description: base64url SPKI DER, P-256 }
+                recoveryPublicKey: { type: string, description: base64url SPKI DER, P-256 }
+      responses:
+        "200":
+          description: Challenge
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [challengeId, nonce, message, expiresAt]
+                properties:
+                  challengeId: { type: string, format: uuid }
+                  nonce: { type: string }
+                  message: { type: string }
+                  expiresAt: { type: string, format: date-time }
+        "400": { $ref: "#/components/responses/Problem" }
+  /v1/auth/recover:
+    post:
+      tags: [auth, recovery]
+      operationId: recoverAccount
+      description: >-
+        Redeems a recover challenge signed by both keys. The device joins the EXISTING account
+        that enrolled the recovery key (no new user). With `revokeOtherDevices`, every other
+        device of the account and its sessions are revoked in the same transaction.
+        404 NO_ACCOUNT_FOR_PHRASE when no account uses the phrase; nothing is created.
+      parameters: [{ $ref: "#/components/parameters/ClientType" }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [challengeId, deviceSignature, recoverySignature, platform]
+              properties:
+                challengeId: { type: string, format: uuid }
+                deviceSignature: { type: string, description: base64url IEEE P1363 }
+                recoverySignature: { type: string, description: base64url IEEE P1363 }
+                platform: { type: string, enum: [web, ios, android] }
+                label: { type: string, maxLength: 64 }
+                revokeOtherDevices: { type: boolean, default: false }
+      responses:
+        "200":
+          description: Session on the recovered account, plus the ids of revoked devices
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - { $ref: "#/components/schemas/Session" }
+                  - type: object
+                    required: [revokedDevices]
+                    properties:
+                      revokedDevices: { type: array, items: { type: string, format: uuid } }
+        "400": { $ref: "#/components/responses/Problem" }
+        "401": { $ref: "#/components/responses/Problem" }
+        "404": { $ref: "#/components/responses/Problem" }
+        "409": { $ref: "#/components/responses/Problem" }
   /v1/auth/login:
     post:
       tags: [auth]
@@ -164,6 +237,63 @@ paths:
                   deviceId: { type: string, format: uuid }
         "401": { $ref: "#/components/responses/Problem" }
 
+  /v1/recovery:
+    get:
+      tags: [recovery]
+      operationId: getRecoveryStatus
+      security: [{ cookieAuth: [] }, { bearerAuth: [] }]
+      responses:
+        "200":
+          description: The signed-in user's recovery methods
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [seed, password]
+                properties:
+                  seed:
+                    type: object
+                    required: [enrolled]
+                    properties:
+                      enrolled: { type: boolean }
+                      createdAt: { type: string, format: date-time }
+                      lastUsedAt: { type: string, format: date-time }
+                  password:
+                    type: object
+                    required: [enabled]
+                    properties:
+                      enabled: { type: boolean }
+                      username: { type: string }
+                      createdAt: { type: string, format: date-time }
+                      lastUsedAt: { type: string, format: date-time }
+  /v1/recovery/seed:
+    post:
+      tags: [recovery]
+      operationId: enrolRecoveryPhraseKey
+      description: >-
+        Enrols the recovery-phrase key for the signed-in account. `signature` is by the
+        recovery key over `QDWallet-RecoveryEnroll|v1|{origin}|{userId}|{deviceId}|{sha256hex(recoverySpki)}|{issuedAt}`,
+        with `issuedAt` (unix seconds) within 5 minutes of server time. Re-enrolling the same key
+        returns 200. 409 RECOVERY_KEY_IN_USE when another account already uses this phrase
+        (recover it instead); 409 SEED_ALREADY_ENROLLED when this account has a different phrase.
+      security: [{ cookieAuth: [] }, { bearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [recoveryPublicKey, issuedAt, signature]
+              properties:
+                recoveryPublicKey: { type: string, description: base64url SPKI DER, P-256 }
+                issuedAt: { type: integer, format: int64 }
+                signature: { type: string, description: base64url IEEE P1363 }
+      responses:
+        "200": { description: Already enrolled }
+        "201": { description: Enrolled }
+        "400": { $ref: "#/components/responses/Problem" }
+        "401": { $ref: "#/components/responses/Problem" }
+        "409": { $ref: "#/components/responses/Problem" }
   /v1/devices:
     get:
       tags: [devices]

@@ -431,6 +431,9 @@ func run() error {
 			r.Use(ipRateLimitMiddleware(credentialRateLimit, cfg.TrustedProxies))
 			r.Post("/v1/auth/challenge", authHandlers.CreateChallenge)
 			r.Post("/v1/auth/register", authHandlers.Register)
+			// Account recovery with the recovery phrase (ADR 0025).
+			r.Post("/v1/auth/recover/challenge", authHandlers.RecoverChallenge)
+			r.Post("/v1/auth/recover", authHandlers.Recover)
 		})
 	})
 
@@ -440,6 +443,8 @@ func run() error {
 		r.Get("/v1/me", authHandlers.Me)
 
 		r.Get("/v1/devices", authHandlers.ListDevices)
+		r.Get("/v1/recovery", authHandlers.RecoveryStatus)
+		r.Post("/v1/recovery/seed", authHandlers.EnrolSeed)
 		r.Patch("/v1/devices/{deviceId}", authHandlers.RenameDevice)
 		r.Delete("/v1/devices/{deviceId}", authHandlers.RevokeDevice)
 

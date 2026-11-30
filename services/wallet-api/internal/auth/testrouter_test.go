@@ -63,6 +63,8 @@ func newTestEnv(t *testing.T) *testEnv {
 	r.Post("/v1/auth/register", h.Register)
 	r.Post("/v1/auth/login", h.Login)
 	r.Post("/v1/auth/refresh", h.Refresh)
+	r.Post("/v1/auth/recover/challenge", h.RecoverChallenge)
+	r.Post("/v1/auth/recover", h.Recover)
 	r.Group(func(r chi.Router) {
 		r.Use(auth.Middleware(svc, auth.CookieNames{Access: "qd_at", Refresh: "qd_rt"}, csrfKey))
 		r.Get("/v1/me", h.Me)
@@ -70,6 +72,8 @@ func newTestEnv(t *testing.T) *testEnv {
 		r.Get("/v1/devices", h.ListDevices)
 		r.Patch("/v1/devices/{deviceId}", h.RenameDevice)
 		r.Delete("/v1/devices/{deviceId}", h.RevokeDevice)
+		r.Get("/v1/recovery", h.RecoveryStatus)
+		r.Post("/v1/recovery/seed", h.EnrolSeed)
 	})
 
 	srv := httptest.NewServer(r)
