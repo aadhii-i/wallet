@@ -120,6 +120,13 @@ type Config struct {
 	// the public testnets in ProductionRelayerChains, never for a mainnet.
 	RelayerKeys         map[int64]string
 	EnableSharedWallets bool
+	// EnablePasswordRecovery (ENABLE_PASSWORD_RECOVERY) turns on username +
+	// password account recovery (ADR 0025, OPAQUE). OpaqueServerSetup
+	// (OPAQUE_SERVER_SETUP, secret) is the server's OPAQUE key material from
+	// `wallet-api opaque-setup`; required in production when enabled.
+	// Losing it disables password recovery for every user.
+	EnablePasswordRecovery bool
+	OpaqueServerSetup      string
 	// RPCBackgroundRPS (RPC_BACKGROUND_RPS) paces background RPC work
 	// (chain indexing) per provider on public chains, so it
 	// cannot exhaust the provider quota users and the relayer depend on.
@@ -195,29 +202,31 @@ func getint(key string, def int64) int64 {
 // missing optional values; call Validate to enforce production invariants.
 func Load() (*Config, error) {
 	cfg := &Config{
-		AppEnv:              Env(getenv("APP_ENV", string(EnvDevelopment))),
-		HTTPAddr:            getenv("HTTP_ADDR", ":8080"),
-		MetricsAddr:         getenv("METRICS_ADDR", ":9090"),
-		WebDir:              getenv("WEB_DIR", ""),
-		Store:               StoreKind(getenv("STORE", string(StoreMemory))),
-		StoreSnapshot:       os.Getenv("STORE_SNAPSHOT"),
-		EnableSharedWallets: getbool("ENABLE_SHARED_WALLETS", false),
-		RPCBackgroundRPS:    getint("RPC_BACKGROUND_RPS", 3),
-		DatabaseURL:         getenv("DATABASE_URL", ""),
-		MigrateOnStart:      getbool("MIGRATE_ON_START", false),
-		DevCredentialBurst:  getNonnegativeInt("DEV_CREDENTIAL_RATE_BURST", 0),
-		RedisURL:            getenv("REDIS_URL", ""),
-		CookieSecure:        getbool("COOKIE_SECURE", true),
-		DevKeyDir:           getenv("DEV_KEY_DIR", "./.dev-keys"),
-		EnableLocalNetworks: getbool("ENABLE_LOCAL_NETWORKS", true),
-		PriceProvider:       PriceProviderKind(getenv("PRICE_PROVIDER", string(PriceStatic))),
-		CoingeckoAPIKey:     getenv("COINGECKO_API_KEY", ""),
-		BTCEsploraURL:       getenv("BTC_ESPLORA_URL", ""),
-		BTCNetwork:          getenv("BTC_NETWORK", ""),
-		BTCFeeFloorSatVB:    getint("BTC_FEE_FLOOR_SAT_VB", 1),
-		BTCMaxFeeSatVB:      getint("BTC_MAX_FEE_SAT_VB", 500),
-		HederaMirrorURL:     getenv("HEDERA_MIRROR_URL", ""),
-		OTLPEndpoint:        getenv("OTEL_EXPORTER_OTLP_ENDPOINT", ""),
+		AppEnv:                 Env(getenv("APP_ENV", string(EnvDevelopment))),
+		HTTPAddr:               getenv("HTTP_ADDR", ":8080"),
+		MetricsAddr:            getenv("METRICS_ADDR", ":9090"),
+		WebDir:                 getenv("WEB_DIR", ""),
+		Store:                  StoreKind(getenv("STORE", string(StoreMemory))),
+		StoreSnapshot:          os.Getenv("STORE_SNAPSHOT"),
+		EnableSharedWallets:    getbool("ENABLE_SHARED_WALLETS", false),
+		EnablePasswordRecovery: getbool("ENABLE_PASSWORD_RECOVERY", false),
+		OpaqueServerSetup:      os.Getenv("OPAQUE_SERVER_SETUP"),
+		RPCBackgroundRPS:       getint("RPC_BACKGROUND_RPS", 3),
+		DatabaseURL:            getenv("DATABASE_URL", ""),
+		MigrateOnStart:         getbool("MIGRATE_ON_START", false),
+		DevCredentialBurst:     getNonnegativeInt("DEV_CREDENTIAL_RATE_BURST", 0),
+		RedisURL:               getenv("REDIS_URL", ""),
+		CookieSecure:           getbool("COOKIE_SECURE", true),
+		DevKeyDir:              getenv("DEV_KEY_DIR", "./.dev-keys"),
+		EnableLocalNetworks:    getbool("ENABLE_LOCAL_NETWORKS", true),
+		PriceProvider:          PriceProviderKind(getenv("PRICE_PROVIDER", string(PriceStatic))),
+		CoingeckoAPIKey:        getenv("COINGECKO_API_KEY", ""),
+		BTCEsploraURL:          getenv("BTC_ESPLORA_URL", ""),
+		BTCNetwork:             getenv("BTC_NETWORK", ""),
+		BTCFeeFloorSatVB:       getint("BTC_FEE_FLOOR_SAT_VB", 1),
+		BTCMaxFeeSatVB:         getint("BTC_MAX_FEE_SAT_VB", 500),
+		HederaMirrorURL:        getenv("HEDERA_MIRROR_URL", ""),
+		OTLPEndpoint:           getenv("OTEL_EXPORTER_OTLP_ENDPOINT", ""),
 	}
 	defaultKM := KeyManagerLocalDev
 	if cfg.AppEnv == EnvProduction {
@@ -361,6 +370,9 @@ func (c *Config) Validate() error {
 		}
 		if !c.CookieSecure {
 			errs = append(errs, "COOKIE_SECURE=false is refused in production")
+		}
+		if c.EnablePasswordRecovery && strings.TrimSpace(c.OpaqueServerSetup) == "" {
+			errs = append(errs, "OPAQUE_SERVER_SETUP is required in production when ENABLE_PASSWORD_RECOVERY=true (generate it with `wallet-api opaque-setup`)")
 		}
 		errs = append(errs, c.validateBitcoin()...)
 		if c.DevCredentialBurst != 0 {

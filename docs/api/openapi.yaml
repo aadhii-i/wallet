@@ -294,6 +294,209 @@ paths:
         "400": { $ref: "#/components/responses/Problem" }
         "401": { $ref: "#/components/responses/Problem" }
         "409": { $ref: "#/components/responses/Problem" }
+  /v1/recovery/password/register/start:
+    post:
+      tags: [recovery]
+      operationId: passwordRecoveryRegisterStart
+      description: >-
+        ADR 0025 password recovery (OPAQUE, RFC 9807; ristretto255-SHA512, 3DH, empty context).
+        Client identity = the normalised (lower-case) username; server identity = the web
+        origin's host (returned as serverIdentity). Requires an enrolled recovery-phrase key.
+        Only enabled when ENABLE_PASSWORD_RECOVERY=true.
+      security: [{ cookieAuth: [] }, { bearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [username, registrationRequest]
+              properties:
+                username: { type: string, pattern: "^[a-z0-9][a-z0-9_.-]{2,31}$" }
+                registrationRequest: { type: string, description: base64url }
+      responses:
+        "200":
+          description: OPAQUE registration response
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  registrationResponse: { type: string }
+                  serverIdentity: { type: string }
+        "400": { $ref: "#/components/responses/Problem" }
+        "409": { $ref: "#/components/responses/Problem" }
+  /v1/recovery/password/register/finish:
+    post:
+      tags: [recovery]
+      operationId: passwordRecoveryRegisterFinish
+      description: >-
+        Stores the OPAQUE registration record and the recovery bundle (the phrase entropy,
+        AES-256-GCM under HKDF(exportKey, "QDWallet-RecoveryBundle|v1|kek")). Re-registering
+        replaces both (password change). 409 USERNAME_TAKEN.
+      security: [{ cookieAuth: [] }, { bearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [username, registrationRecord, bundle]
+              properties:
+                username: { type: string }
+                registrationRecord: { type: string }
+                bundle:
+                  type: object
+                  required: [version, nonce, ciphertext]
+                  properties:
+                    version: { type: integer, minimum: 1 }
+                    nonce: { type: string, description: base64url, 12 bytes }
+                    ciphertext: { type: string, description: base64url, at most 4096 bytes }
+      responses:
+        "200": { description: Password recovery enabled }
+        "400": { $ref: "#/components/responses/Problem" }
+        "409": { $ref: "#/components/responses/Problem" }
+  /v1/recovery/password:
+    delete:
+      tags: [recovery]
+      operationId: disablePasswordRecovery
+      security: [{ cookieAuth: [] }, { bearerAuth: [] }]
+      responses:
+        "204": { description: Record and bundle deleted }
+  /v1/recovery/password/login/start:
+    post:
+      tags: [recovery]
+      operationId: passwordRecoveryLoginStart
+      description: >-
+        Unauthenticated, rate-limited. Unknown usernames get a fake record. 429 LOCKED (with
+        Retry-After and lockedUntil) after 5 failures, for 15 minutes doubling up to 24 hours.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [username, startLoginRequest]
+              properties:
+                username: { type: string }
+                startLoginRequest: { type: string, description: base64url KE1 }
+      responses:
+        "200":
+          description: KE2
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  loginId: { type: string, format: uuid }
+                  loginResponse: { type: string }
+                  serverIdentity: { type: string }
+        "429": { $ref: "#/components/responses/Problem" }
+  /v1/recovery/password/login/finish:
+    post:
+      tags: [recovery]
+      operationId: passwordRecoveryLoginFinish
+      description: >-
+        Verifies KE3. On success returns a one-use grant (5 minutes) that can only read the
+        recovery bundle; account access still requires the phrase-derived key (/v1/auth/recover).
+        401 INVALID_CREDENTIALS for a wrong password or unknown username alike.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [loginId, finishLoginRequest]
+              properties:
+                loginId: { type: string, format: uuid }
+                finishLoginRequest: { type: string, description: base64url KE3 }
+      responses:
+        "200":
+          description: Grant
+          content:
+            application/json:
+              schema: { type: object, properties: { grant: { type: string } } }
+        "401": { $ref: "#/components/responses/Problem" }
+        "429": { $ref: "#/components/responses/Problem" }
+  /v1/recovery/password/bundle:
+    post:
+      tags: [recovery]
+      operationId: passwordRecoveryBundle
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, required: [grant], properties: { grant: { type: string } } }
+      responses:
+        "200":
+          description: The encrypted recovery bundle
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  version: { type: integer }
+                  nonce: { type: string }
+                  ciphertext: { type: string }
+        "401": { $ref: "#/components/responses/Problem" }
+  /v1/recovery/share-escrows:
+    get:
+      tags: [recovery]
+      operationId: listShareEscrows
+      security: [{ cookieAuth: [] }, { bearerAuth: [] }]
+      responses:
+        "200": { description: "The caller's phrase-encrypted shares: { escrows: [{ walletId, keygenId, partyIndex, envelope, updatedAt }] }" }
+  /v1/recovery/share-escrows/{keygenId}:
+    put:
+      tags: [recovery]
+      operationId: putShareEscrow
+      description: Only for a key generation in which the caller holds `partyIndex`. Envelope at most 64 KiB.
+      security: [{ cookieAuth: [] }, { bearerAuth: [] }]
+      parameters:
+        - { name: keygenId, in: path, required: true, schema: { type: string, format: uuid } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [walletId, partyIndex, envelope]
+              properties:
+                walletId: { type: string, format: uuid }
+                partyIndex: { type: integer }
+                envelope: { type: string }
+      responses:
+        "204": { description: Stored }
+        "403": { $ref: "#/components/responses/Problem" }
+        "404": { $ref: "#/components/responses/Problem" }
+  /v1/recovery/policy-escrows:
+    get:
+      tags: [recovery]
+      operationId: listPolicyEscrows
+      security: [{ cookieAuth: [] }, { bearerAuth: [] }]
+      responses:
+        "200": { description: "{ escrows: [{ chain, policyId, walletId?, envelope, updatedAt }] }" }
+  /v1/recovery/policy-escrows/{chain}/{policyId}:
+    put:
+      tags: [recovery]
+      operationId: putPolicyEscrow
+      security: [{ cookieAuth: [] }, { bearerAuth: [] }]
+      parameters:
+        - { name: chain, in: path, required: true, schema: { type: string, enum: [bitcoin, hedera] } }
+        - { name: policyId, in: path, required: true, schema: { type: string } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [envelope]
+              properties:
+                walletId: { type: string, format: uuid }
+                envelope: { type: string, description: at most 1 MiB }
+      responses:
+        "204": { description: Stored }
+        "404": { $ref: "#/components/responses/Problem" }
   /v1/devices:
     get:
       tags: [devices]

@@ -55,6 +55,12 @@ import (
 )
 
 func main() {
+	// `wallet-api opaque-setup` prints new OPAQUE server key material for
+	// OPAQUE_SERVER_SETUP (ADR 0025). Store it as a secret; never commit it.
+	if len(os.Args) > 1 && os.Args[1] == "opaque-setup" {
+		fmt.Println(recovery.GenerateServerSetup())
+		return
+	}
 	if err := run(); err != nil {
 		fmt.Fprintln(os.Stderr, "wallet-api: fatal:", err)
 		os.Exit(1)
@@ -276,6 +282,26 @@ func run() error {
 	// --- HTTP handlers -----------------------------------------------------------
 	cookies := auth.CookieNames{Access: cfg.AccessCookieName(), Refresh: cfg.RefreshCookieName()}
 	recoveryHandlers := recovery.NewHandlers(st)
+	// Username + password recovery (ADR 0025, OPAQUE), only when enabled.
+	var passwordRecovery *recovery.Password
+	if cfg.EnablePasswordRecovery {
+		setup := cfg.OpaqueServerSetup
+		if setup == "" {
+			// Development only (production config validation requires the secret):
+			// an ephemeral key, so registrations do not survive a restart.
+			setup = recovery.GenerateServerSetup()
+			logger.Warn("OPAQUE_SERVER_SETUP not set: using an ephemeral key; password recovery registrations will not survive a restart")
+		}
+		ipHash := func(r *http.Request) string {
+			if len(ipHashKey) == 0 {
+				return ""
+			}
+			return security.HashIP(ipHashKey, security.ClientIP(r, cfg.TrustedProxies))
+		}
+		if passwordRecovery, err = recovery.NewPassword(st, setup, cfg.AllowedOrigins, ipHash); err != nil {
+			return err
+		}
+	}
 	authHandlers := auth.NewHandlers(authSvc, cfg.AllowedOrigins, cfg.CookieSecure, cookies, csrfKey, ipHashKey, cfg.TrustedProxies)
 	acctHandlers := account.NewHandlers(acctSvc, st, hederaSvc)
 	sharedHandlers := sharedwallet.NewHandlers(sharedwallet.NewService(st)).WithOrigins(cfg.AllowedOrigins)
@@ -436,6 +462,9 @@ func run() error {
 			// Account recovery with the recovery phrase (ADR 0025).
 			r.Post("/v1/auth/recover/challenge", authHandlers.RecoverChallenge)
 			r.Post("/v1/auth/recover", authHandlers.Recover)
+			if passwordRecovery != nil {
+				passwordRecovery.PublicRoutes(r)
+			}
 		})
 	})
 
@@ -448,6 +477,9 @@ func run() error {
 		r.Get("/v1/recovery", authHandlers.RecoveryStatus)
 		r.Post("/v1/recovery/seed", authHandlers.EnrolSeed)
 		recoveryHandlers.EscrowRoutes(r)
+		if passwordRecovery != nil {
+			passwordRecovery.AccountRoutes(r)
+		}
 		r.Patch("/v1/devices/{deviceId}", authHandlers.RenameDevice)
 		r.Delete("/v1/devices/{deviceId}", authHandlers.RevokeDevice)
 
