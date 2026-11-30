@@ -379,6 +379,58 @@ remain open. See the [implementation record](../changes/2026-11-30-chamelo-welco
 **Next:** Review the presentation on real devices and continue the separate
 recovery and security release work.
 
+### 2026-11-30 — Optional 3D and scroll presentation
+
+**Problem:** We wanted a more expressive introduction while keeping phones,
+reduced-motion users and wallet approvals usable without an animation runtime.
+
+**Delivered:** A lazy procedural Three.js scene, orbiting chain marks, reusable
+tilt cards, once-only reveals, scroll parallax, a pinned signing explanation,
+and an interactive sample dashboard. Public landing exits use a short fade,
+scale and blur; application screens stay outside that presence tree.
+
+**Contribution boundary:** This presentation extends the team's existing wallet
+and signing flows. It introduces no custody, key-derivation or membership changes.
+Sample dashboard values are synthetic. No chameleon GLB model is supplied.
+
+**Validation:** 276 frontend tests passed, with 3 existing skips; all 8 isolated
+motion browser scenarios, type checking and the 18-route production export passed.
+An existing-vault regression at five widths also passed. Checks cover static
+fallbacks, WebGL recovery, render-loop
+pausing, pin cleanup, tab interaction and live preference changes. Exact results
+and the cryptographic-test timeout rerun are in the
+[implementation record](../changes/2026-11-30-chamelo-motion.md).
+
+**Limitations:** Device hints cannot detect every low-power setting. Native
+Android, physical-device battery/thermal evaluation and independent security
+review remain separate work. No public transaction was submitted.
+
+**Next:** Review the motion on representative physical devices and add a reviewed
+local chameleon model only when the asset is available.
+
+### 2026-12-01 — Compact motion and scene layout correction
+
+**Problem:** The orbit crowded the hero mascot, and the original viewport rule
+disabled all animation in the owner's 504px desktop panel.
+
+**Delivered:** A separate, bounded Security scene; lightweight preview motion and
+entrances in compact views; and an accessible page-level play/pause control.
+Reduced-motion and data-saving preferences continue to take priority.
+
+**Contribution boundary:** Presentation only; no signing, account or membership
+protocol change. The approved mascot/logo and wallet flows are retained.
+
+**Validation:** 281 frontend tests passed, with 3 existing skips; all 9 motion
+browser scenarios and the production/type checks passed. Six viewport widths
+had no document overflow. The actual browser panel showed changing preview
+position with motion enabled. The 504px regression also checks pause/resume and
+the separate scene placement.
+
+**Limitations:** Heavy WebGL remains a supported-desktop enhancement. No native
+chameleon model or live transaction evidence is added by this correction.
+
+**Next:** Gather feedback on the corrected composition and motion in real use.
+
 ## Entry format for subsequent milestones
 
 Use a dated heading and the same six fields: Problem, Delivered, Contribution

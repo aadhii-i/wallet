@@ -73,3 +73,6 @@ records the customer-review fixes and conservative removal protections.
 
 The [Chamelo welcome milestone](../changes/2026-11-30-chamelo-welcome.md) records
 the approved display name, chameleon visual identity and responsive landing page.
+
+The [Chamelo motion milestone](../changes/2026-11-30-chamelo-motion.md) records
+the optional 3D scene, scroll presentation, illustrative dashboard and fallbacks.
