@@ -22,6 +22,7 @@ type Store struct {
 	idem          *idempotencyStore
 	shared        *sharedStore
 	chainIndex    *chainIndexStore
+	recovery      *recoveryStore
 }
 
 func New() *Store {
@@ -41,6 +42,7 @@ func New() *Store {
 		shared:        newSharedStore(),
 	}
 	s.chainIndex = newChainIndexStore(s)
+	s.recovery = newRecoveryStore(s.devices, s.sessions)
 	return s
 }
 

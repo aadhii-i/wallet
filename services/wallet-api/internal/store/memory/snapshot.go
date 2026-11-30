@@ -44,6 +44,7 @@ type snapshot struct {
 	Idem          map[string]*store.IdempotencyRecord
 	Shared        sharedSnapshot
 	ChainIndex    chainIndexSnapshot
+	Recovery      recoverySnapshot
 }
 
 type chainIndexSnapshot struct {
@@ -68,6 +69,7 @@ type sharedSnapshot struct {
 	Sids         map[string]bool
 	Executions   map[uuid.UUID]*store.Execution
 	GasTransfers map[string]*store.GasTransfer
+	DeviceKeys   map[uuid.UUID][]*store.MemberDeviceKey
 }
 
 const snapshotVersion = 1
@@ -110,11 +112,17 @@ func (s *Store) marshal() ([]byte, error) {
 			Wallets: sh.wallets, Members: sh.members, Invitations: sh.invitations, Accounts: sh.accounts,
 			Proposals: sh.proposals, Votes: sh.votes, Nonces: sh.nonces, Jobs: sh.jobs, Keygens: sh.keygens,
 			KeygenParts: sh.keygenParts, AccountKeys: keys, Sessions: sh.sessions, SessionMsgs: sh.sessionMsgs,
-			Sids: sh.sids, Executions: sh.executions, GasTransfers: sh.gasTransfers,
+			Sids: sh.sids, Executions: sh.executions, GasTransfers: sh.gasTransfers, DeviceKeys: sh.deviceKeys,
 		}
 	}()))
 	ci := s.chainIndex
 	steps = append(steps, add("ChainIndex", ci.mu.Lock, ci.mu.Unlock, chainIndexSnapshot{Transfers: ci.transfers, Cursors: ci.cursors}))
+	rs := s.recovery
+	rs.mu.Lock()
+	rawRecovery, recErr := json.Marshal(rs.snapshot())
+	rs.mu.Unlock()
+	parts["Recovery"] = rawRecovery
+	steps = append(steps, recErr)
 	if err := errors.Join(steps...); err != nil {
 		return nil, err
 	}
@@ -228,8 +236,12 @@ func (s *Store) Load(path string) (bool, error) {
 		if in.GasTransfers != nil {
 			sh.gasTransfers = in.GasTransfers
 		}
+		if in.DeviceKeys != nil {
+			sh.deviceKeys = in.DeviceKeys
+		}
 	}
 	assign()
+	fresh.recovery.restore(snap.Recovery)
 	if snap.ChainIndex.Transfers != nil {
 		fresh.chainIndex.transfers = snap.ChainIndex.Transfers
 	}
