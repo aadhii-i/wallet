@@ -240,10 +240,14 @@ the key that was bound when each relay message was created (key history).
 **Share escrow.** After "Receive my share", and for existing shares at the next
 unlock, the vault encrypts the participant's share with
 `escrowKey = HKDF-SHA256(seed, salt="QDWallet", info="QDWallet-ShareEscrow|v1")`
-and uploads it. This is a third `ShareBackupKey` kind, `'recovery-phrase'`, in
-`backup.ts`: same AES-256-GCM construction, same AAD binding of the share
-context, no KDF header. Restore therefore reuses the existing context and
-fingerprint checks. Stored in `share_escrows(user_id, wallet_id, keygen_id,
+and uploads it. Format `qd-wallet-share-escrow` v1
+(`packages/wallet-core/src/qd-shares/escrow.ts`): the backup files'
+AES-256-GCM construction and AAD binding of the share context, without their
+Argon2id header (the key comes from the phrase, not a password). Restore runs
+the same context and fingerprint checks (`assertShareMatches`). It is a
+separate format rather than a third backup-file key kind, because the
+backup-file header requires password-KDF parameters that an escrow does not
+have. Stored in `share_escrows(user_id, wallet_id, keygen_id,
 party_index, envelope, created_at, PK(user_id, keygen_id))`; only the owner can
 read or replace their own rows.
 
