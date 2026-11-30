@@ -252,6 +252,20 @@ export interface VaultOps {
     req: { origin: string; userId: string; deviceId: string; deviceSpki: string; issuedAt: number };
     res: { signature: string };
   };
+  // ---- password recovery (ADR 0025 path B, OPAQUE; the export key never leaves the worker) ----
+  /** Checks the password against this vault and the recovery strength rule, then starts OPAQUE registration. */
+  pwEnrolStart: { req: { password: string }; res: { registrationRequest: string } };
+  /** Finishes registration and seals the phrase under the export key. */
+  pwEnrolFinish: {
+    req: { username: string; serverIdentity: string; registrationResponse: string };
+    res: { registrationRecord: string; bundle: { version: number; nonce: string; ciphertext: string } };
+  };
+  /** Starts an OPAQUE login (no vault needed: this is how a new device recovers). */
+  pwLoginStart: { req: { password: string }; res: { startLoginRequest: string } };
+  /** Finishes the login; throws WRONG_PASSWORD. Keeps the export key in the worker. */
+  pwLoginFinish: { req: { username: string; serverIdentity: string; loginResponse: string }; res: { finishLoginRequest: string } };
+  /** Opens the bundle with the kept export key and creates the vault from the recovered phrase. */
+  pwRestore: { req: { username: string; bundle: { version: number; nonce: string; ciphertext: string } }; res: { address: string } };
   /** Restores a native policy escrow through the same validation as a password backup. */
   restoreNativePolicyEscrow: { req: { escrow: string }; res: { chain: 'bitcoin' | 'hedera'; policyId: string } };
   qdRestoreShareEscrow: {

@@ -193,6 +193,25 @@ func TestPasswordRecoveryWrongPasswordLocksOut(t *testing.T) {
 	}
 }
 
+// A client that abandons logins after KE2 (testing guesses locally) is still counted.
+func TestPasswordRecoveryCountsAbandonedLogins(t *testing.T) {
+	e := newPwEnv(t)
+	p := e.user(true)
+	if code, body := e.register(p, "erin", "correct horse battery 9!"); code != http.StatusOK {
+		t.Fatalf("register: %d %v", code, body)
+	}
+	for i := 0; i < FreeFailures; i++ {
+		client, _ := opaqueConfig().Client()
+		ke1, _ := client.GenerateKE1([]byte("a guess"))
+		if code, _ := e.do(nil, http.MethodPost, "/v1/recovery/password/login/start", map[string]any{"username": "erin", "startLoginRequest": b64.EncodeToString(ke1.Serialize())}); code != http.StatusOK {
+			t.Fatalf("start %d: %d", i, code)
+		}
+	}
+	if code, _ := e.login("erin", "correct horse battery 9!"); code != http.StatusTooManyRequests {
+		t.Fatalf("abandoned logins were not counted: %d", code)
+	}
+}
+
 func TestPasswordRecoveryUnknownUsernameLooksLikeAWrongPassword(t *testing.T) {
 	e := newPwEnv(t)
 	code, body := e.login("nobody_here", "whatever password 1!")

@@ -48,6 +48,9 @@ import {
   parseShareEscrow,
   seatRelinkMessage,
   signRecovery,
+  isRecoveryPasswordStrong,
+  openRecoveryBundle,
+  sealRecoveryBundle,
   type RecoveryKey,
 } from '@qd/wallet-core';
 import { BitcoinSigner, extractSignedTx, psbtOutpoints } from '@qd/bitcoin';
@@ -121,6 +124,15 @@ let pendingBackupPhrase: string | null = null;
  * keyring wipes the seed; wiped on lock like the keyring.
  */
 let recovery: { key: RecoveryKey; shareEscrowKey: Uint8Array; policyEscrowKey: Uint8Array } | null = null;
+/** In-progress OPAQUE runs (ADR 0025 path B). Short-lived; cleared on use and on lock. */
+let pwEnrol: { state: string; password: string; mnemonic: string } | null = null;
+let pwLogin: { state: string; password: string; exportKey?: Uint8Array } | null = null;
+const PW_KSF = 'memory-constrained' as const;
+async function opaqueClient() {
+  const m = await import('@serenity-kit/opaque');
+  await m.ready;
+  return m.client;
+}
 let autoLockMs = 15 * 60_000;
 let autoLockTimer: ReturnType<typeof setTimeout> | undefined;
 
@@ -178,6 +190,7 @@ function lock(): void {
   keyring?.lock();
   if (recovery) wipe(recovery.key.secret, recovery.shareEscrowKey, recovery.policyEscrowKey);
   recovery = null;
+  pwEnrol = null;
   confirmations?.revokeAll();
   shareStore.lock();
   signingParties.clear(); // in-flight parties hold decoded share material
@@ -832,6 +845,76 @@ const handlers: { [K in VaultOp]: (args: VaultOps[K]['req']) => Promise<VaultOps
     const uuid = /^[0-9a-f-]{36}$/;
     if (!uuid.test(userId) || !uuid.test(deviceId) || !Number.isInteger(issuedAt)) throw new OpError('BAD_REQUEST', 'Invalid re-link');
     return { signature: toBase64Url(signRecovery(r.key.secret, seatRelinkMessage(origin, userId, deviceId, fromBase64Url(deviceSpki), issuedAt))) };
+  },
+
+  async pwEnrolStart({ password }) {
+    requireUnlocked();
+    touch();
+    const contents = await verifyAgainstVault(password);
+    if (!isRecoveryPasswordStrong(password)) {
+      throw new OpError('WEAK_RECOVERY_PASSWORD', 'For password login, use at least 12 characters mixing letters, numbers and symbols');
+    }
+    const c = await opaqueClient();
+    const { clientRegistrationState, registrationRequest } = c.startRegistration({ password });
+    pwEnrol = { state: clientRegistrationState, password, mnemonic: contents.mnemonic };
+    return { registrationRequest };
+  },
+
+  async pwEnrolFinish({ username, serverIdentity, registrationResponse }) {
+    requireUnlocked();
+    touch();
+    const run = pwEnrol;
+    pwEnrol = null;
+    if (!run) throw new OpError('BAD_REQUEST', 'Start password registration first');
+    const c = await opaqueClient();
+    const { registrationRecord, exportKey } = c.finishRegistration({
+      password: run.password, registrationResponse, clientRegistrationState: run.state,
+      identifiers: { client: username, server: serverIdentity }, keyStretching: PW_KSF,
+    });
+    const key = fromBase64Url(exportKey);
+    try {
+      return { registrationRecord, bundle: sealRecoveryBundle(run.mnemonic, username, key) };
+    } finally {
+      wipe(key);
+    }
+  },
+
+  async pwLoginStart({ password }) {
+    const c = await opaqueClient();
+    const { clientLoginState, startLoginRequest } = c.startLogin({ password });
+    pwLogin = { state: clientLoginState, password };
+    return { startLoginRequest };
+  },
+
+  async pwLoginFinish({ username, serverIdentity, loginResponse }) {
+    const run = pwLogin;
+    if (!run) throw new OpError('BAD_REQUEST', 'Start the login first');
+    const c = await opaqueClient();
+    const done = c.finishLogin({
+      clientLoginState: run.state, loginResponse, password: run.password,
+      identifiers: { client: username, server: serverIdentity }, keyStretching: PW_KSF,
+    });
+    if (!done) {
+      pwLogin = null;
+      throw new OpError('WRONG_PASSWORD', 'Wrong username or password');
+    }
+    run.exportKey = fromBase64Url(done.exportKey);
+    return { finishLoginRequest: done.finishLoginRequest };
+  },
+
+  async pwRestore({ username, bundle }) {
+    const run = pwLogin;
+    pwLogin = null;
+    if (!run?.exportKey) throw new OpError('BAD_REQUEST', 'Log in first');
+    let mnemonic: string;
+    try {
+      mnemonic = openRecoveryBundle(bundle, username, run.exportKey);
+    } catch {
+      throw new OpError('BUNDLE_INVALID', 'The recovery data could not be opened');
+    } finally {
+      wipe(run.exportKey);
+    }
+    return handlers.import({ mnemonic, password: run.password });
   },
 
   async restoreNativePolicyEscrow({ escrow }) {

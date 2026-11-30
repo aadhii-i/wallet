@@ -122,3 +122,4 @@ export function isExpectedRecoverMessage(
   );
 }
 export * from './policy-escrow';
+export * from './password';

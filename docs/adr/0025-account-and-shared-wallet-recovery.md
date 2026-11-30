@@ -170,7 +170,11 @@ Unknown usernames get a **fake record** response
 
 **Lockout.** `recovery_attempts(username, failures, locked_until)` in Postgres,
 not in memory, because the free instance restarts and the in-memory limiter
-would reset: 5 failures → 15 minutes, then doubling up to 24 hours. Plus the
+would reset: 5 failures → 15 minutes, then doubling up to 24 hours. Every
+login is counted when it **starts** and the count is cleared only by a
+successful login, because a client learns from the server's first reply (KE2)
+whether its password was right: counting only at the final step would let an
+attacker test guesses offline by never sending it. Plus the
 per-IP credential limiter. `password_recovery_failed` and
 `password_recovery_succeeded` security events for real users.
 

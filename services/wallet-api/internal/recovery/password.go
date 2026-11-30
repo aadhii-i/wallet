@@ -387,6 +387,14 @@ func (p *Password) loginStart(w http.ResponseWriter, r *http.Request) {
 		writeLocked(w, r, *until)
 		return
 	}
+	// Count every attempt when it STARTS. A client learns from KE2 alone
+	// whether its password was right, so failures counted only at KE3 could
+	// be skipped by never sending KE3. A successful login resets the count.
+	if n, err := p.st.Recovery().AddFailure(ctx, username, p.now()); err == nil {
+		if d := LockoutFor(n); d > 0 {
+			_ = p.st.Recovery().SetLock(ctx, username, p.now().Add(d))
+		}
+	}
 	identity, okID := p.serverIdentity(r)
 	if !okID {
 		httpx.BadRequest(w, r, "INVALID_ORIGIN", "Origin is missing or not allowed")
@@ -467,10 +475,6 @@ func (p *Password) loginFinish(w http.ResponseWriter, r *http.Request) {
 		httpx.Unauthorized(w, r, "LOGIN_EXPIRED", "Start the login again")
 		return
 	}
-	if until := p.lockedUntil(ctx, state.Username); until != nil {
-		writeLocked(w, r, *until)
-		return
-	}
 	clientMAC, err := p.open(loginID, state.Username, state.State)
 	ok := err == nil
 	if ok {
@@ -512,15 +516,15 @@ func (p *Password) loginFinish(w http.ResponseWriter, r *http.Request) {
 	httpx.WriteJSON(w, http.StatusOK, map[string]any{"grant": b64.EncodeToString(token)})
 }
 
-// failure counts a failed login and locks the username when it is time.
+// failure reports a failed login (already counted when it started).
 func (p *Password) failure(r *http.Request, state *store.OpaqueLoginState) {
 	ctx := r.Context()
-	n, err := p.st.Recovery().AddFailure(ctx, state.Username, p.now())
+	a, err := p.st.Recovery().GetAttempt(ctx, state.Username)
 	if err != nil {
 		return
 	}
-	if d := LockoutFor(n); d > 0 {
-		_ = p.st.Recovery().SetLock(ctx, state.Username, p.now().Add(d))
+	n := a.Failures
+	if LockoutFor(n) > 0 {
 		if state.UserID != nil {
 			_ = security.RecordEvent(ctx, p.st.SecurityEvents(), *state.UserID, nil, security.EventPasswordRecoveryLocked, store.SeverityCritical, p.ipHash(r), map[string]any{"failures": n})
 		}
