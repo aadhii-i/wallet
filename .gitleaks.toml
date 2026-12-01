@@ -17,4 +17,15 @@ regexes = [
   '''02769c7b5ad457fb3f57a78a1b783ea0c8d207d3f7c4fb2a08bed8c1cb4016a956''',
   # SHA-256 test vector in keygen_vector_test.go (independently computed hash, not a key)
   '''bdaf76ae70b0ce3fc93a281afab76b7ffbcdc7b86c5b50754c23a28a1f53df27''',
+  # ADR 0025 test vectors, all derived from the PUBLIC BIP-39 test phrase
+  # "abandon x11 about" (empty passphrase), which no real wallet uses
+  # (packages/wallet-core/test/account-recovery.test.ts, internal/auth/recovery_vectors_test.go):
+  # its published BIP-39 seed,
+  '''5eb00bbddcf069084889a8ab9155568165f5c453ccb85e70811aaed6f6da5fc19a5ac40b389cd370d086206dec8aa6c43daea6690f20ad3d8d48b2d2ce9e38e4''',
+  # its account recovery key (P-256 scalar),
+  '''54ca16a673a79f505f974b9b81098f0da1c9f62c3b8616a5cf9a61402a90bd51''',
+  # its share-escrow key,
+  '''9e221cc9d5b4d10198c6010534821890dbc0be6d31448a8ef3e9d55ebbb913d9''',
+  # and its policy-escrow key.
+  '''6d17d163a392e6b7b2e75aee85b107aab7b46fbd5ef08fe031a41b0675941d9c''',
 ]

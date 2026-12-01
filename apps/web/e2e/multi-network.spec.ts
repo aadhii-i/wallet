@@ -43,7 +43,8 @@ test('offers exactly the proxied chains and reads a live block from each new tes
   await page.getByLabel('New password', { exact: true }).fill(PASSWORD);
   await page.getByLabel('Confirm password').fill(PASSWORD);
   await page.getByRole('button', { name: 'Import wallet' }).click();
-  await page.getByRole('button', { name: 'Open wallet' }).click({ timeout: 30_000 });
+  // ADR 0025: a phrase that already has an account ends on "Your account is back".
+  await page.getByRole('button', { name: /^(Open wallet|Continue)$/ }).click({ timeout: 30_000 });
 
   await page.getByRole('button', { name: /Network: / }).click();
   // The count is the other half of the assertion: every proxied chain is listed

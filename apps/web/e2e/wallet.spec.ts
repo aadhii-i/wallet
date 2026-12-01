@@ -255,7 +255,11 @@ test.describe('import & unlock', () => {
         { timeout: 60_000 },
       )
       .toBe(true);
-    // Corrupt the non-secret metadata: claim account 0 is some other address.
+    // Corrupt the non-secret metadata while the wallet is locked, so no background
+    // sync (which saves the in-memory account list) can write over it: claim
+    // account 0 is some other address.
+    await page.reload();
+    await expect(page.getByRole('heading', { name: 'Welcome back' })).toBeVisible({ timeout: 30_000 });
     await page.evaluate(() => {
       const raw = JSON.parse(localStorage.getItem('qd-meta')!);
       raw.state.accounts[0].address = '0x000000000000000000000000000000000000dEaD';
@@ -319,7 +323,9 @@ test.describe('full stack through wallet-api', () => {
     await page.getByRole('menuitem', { name: 'Security & privacy' }).click();
     // Exact: the page also carries the subtitle "Unlocks QD Wallet on this device."
     await expect(page.getByText('This device', { exact: true })).toBeVisible({ timeout: 15_000 });
-    await expect(page.getByText('New device registered')).toBeVisible();
+    // ADR 0025: on a phrase that already has an account (earlier tests imported it),
+    // this device joins that account, which records "Account recovered" instead.
+    await expect(page.getByText(/^(New device registered|Account recovered on a new device)$/).first()).toBeVisible();
   });
 });
 

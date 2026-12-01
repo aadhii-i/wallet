@@ -258,6 +258,14 @@ const EVENT_LABELS: Record<string, string> = {
   wallet_imported: 'Wallet imported',
   backup_verified: 'Backup verified',
   wallet_wiped: 'Wallet removed from device',
+  // ADR 0025 account recovery.
+  recovery_method_added: 'Recovery method turned on',
+  recovery_method_removed: 'Recovery method turned off',
+  account_recovered: 'Account recovered on a new device',
+  shared_seat_relinked: 'Shared wallets moved to a new device',
+  password_recovery_failed: 'Wrong password for password login',
+  password_recovery_locked: 'Password login locked after too many attempts',
+  password_recovery_succeeded: 'Logged in with password',
 };
 
 function Events() {

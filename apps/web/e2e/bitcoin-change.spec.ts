@@ -149,14 +149,15 @@ for (const interrupted of [false, true]) test(`fresh change survives reload${int
     return answer({ status: 404, code: 'NOT_FOUND' }, 404);
   });
   await page.goto('/onboarding');
-  await page.getByRole('link', { name: 'I have a recovery phrase' }).click();
+  await page.getByRole('link', { name: 'Log in with password' }).click();
+  await page.getByRole('link', { name: 'Forgot password? Use your recovery phrase' }).click();
   await page.getByLabel('Word 1', { exact: true }).fill(phrase);
   await page.getByRole('button', { name: 'Continue', exact: true }).click();
   await page.getByLabel('New password', { exact: true }).fill(password);
   await page.getByLabel('Confirm password').fill(password);
   await page.getByRole('button', { name: 'Import wallet' }).click();
-  await expect(page.getByRole('heading', { name: 'Your wallet is ready' })).toBeVisible({ timeout: 60000 });
-  await page.getByRole('button', { name: 'Open wallet' }).click();
+  // ADR 0025: a phrase that already has an account ends on "Your account is back".
+  await page.getByRole('button', { name: /^(Open wallet|Continue)$/ }).click({ timeout: 60000 });
   await page.getByRole('button', { name: /^Network: .*Change network$/ }).click();
   await page.getByRole('option', { name: /Bitcoin Testnet4/ }).click();
   async function send(amount: string) {
