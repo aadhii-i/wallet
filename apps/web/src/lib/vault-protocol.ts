@@ -221,6 +221,57 @@ export interface VaultOps {
   qdAutoShareBackup: { req: { walletId: string }; res: { file: string } };
   /** Decrypts a backup file, checks it is this participant's share of the wallet's current key, stores it. */
   qdRestoreShareBackup: { req: QdRestoreRequest; res: { fingerprint: string; partyIndex: number } };
+  // ---- account and shared-wallet recovery (ADR 0025) ----
+  /** The phrase-derived recovery public key (SPKI, base64url). Needs the wallet unlocked. */
+  recoveryPublicKey: { req: void; res: { spki: string } };
+  /**
+   * Signs a server recover challenge with the recovery key, only if `message` is exactly
+   * the expected recover message for this origin, challenge, device key and recovery key.
+   */
+  signRecoverChallenge: {
+    req: { message: string; origin: string; challengeId: string; nonce: string; deviceSpki: string };
+    res: { signature: string };
+  };
+  /** Signs the enrolment of the recovery key; the worker builds the message itself. */
+  signRecoveryEnrol: {
+    req: { origin: string; userId: string; deviceId: string; issuedAt: number };
+    res: { recoveryPublicKey: string; signature: string };
+  };
+  /** This participant's share for a wallet, encrypted under the phrase-derived escrow key. */
+  qdShareEscrow: { req: { walletId: string }; res: { escrow: string; keygenId: string; partyIndex: number } };
+  /** Restores this participant's share from an escrow, refused unless it matches `expected`. */
+  /** A pinned native policy and its local state, encrypted under the phrase-derived policy escrow key. */
+  nativePolicyEscrow: {
+    req: { chain: 'bitcoin'; policy: BitcoinSharedPolicy } | { chain: 'hedera'; policy: H.HederaSharedPolicy };
+    res: { policyId: string; escrow: string };
+  };
+  /** Escrows of every native policy pinned on this device. */
+  nativePolicyEscrows: { req: void; res: { chain: 'bitcoin' | 'hedera'; policyId: string; walletId: string; escrow: string }[] };
+  /** Signs the seat re-link to this device with the recovery key; the worker builds the message. */
+  signSeatRelink: {
+    req: { origin: string; userId: string; deviceId: string; deviceSpki: string; issuedAt: number };
+    res: { signature: string };
+  };
+  // ---- password recovery (ADR 0025 path B, OPAQUE; the export key never leaves the worker) ----
+  /** Checks the password against this vault and the recovery strength rule, then starts OPAQUE registration. */
+  pwEnrolStart: { req: { password: string }; res: { registrationRequest: string } };
+  /** Finishes registration and seals the phrase under the export key. */
+  pwEnrolFinish: {
+    req: { username: string; serverIdentity: string; registrationResponse: string };
+    res: { registrationRecord: string; bundle: { version: number; nonce: string; ciphertext: string } };
+  };
+  /** Starts an OPAQUE login (no vault needed: this is how a new device recovers). */
+  pwLoginStart: { req: { password: string }; res: { startLoginRequest: string } };
+  /** Finishes the login; throws WRONG_PASSWORD. Keeps the export key in the worker. */
+  pwLoginFinish: { req: { username: string; serverIdentity: string; loginResponse: string }; res: { finishLoginRequest: string } };
+  /** Opens the bundle with the kept export key and creates the vault from the recovered phrase. */
+  pwRestore: { req: { username: string; bundle: { version: number; nonce: string; ciphertext: string } }; res: { address: string } };
+  /** Restores a native policy escrow through the same validation as a password backup. */
+  restoreNativePolicyEscrow: { req: { escrow: string }; res: { chain: 'bitcoin' | 'hedera'; policyId: string } };
+  qdRestoreShareEscrow: {
+    req: { escrow: string; expected: QdRestoreRequest['expected'] };
+    res: { fingerprint: string; partyIndex: number };
+  };
   // Networked Threshold Raccoon signing. Results are public protocol values.
   qdAccountKey: { req: { walletId: string; derivationIndex: number }; res: QdAccountKey };
   qdSignRound: { req: QdSignRoundRequest; res: { payload: string } };

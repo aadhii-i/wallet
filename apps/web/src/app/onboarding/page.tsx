@@ -31,8 +31,8 @@ export default function Welcome() {
           <Link href="/onboarding/create" className="flex h-13 w-full items-center justify-center rounded-full bg-primary font-semibold text-on-primary hover:bg-primary-hover">
             Create a new wallet
           </Link>
-          <Link href="/onboarding/import" className="flex h-13 w-full items-center justify-center rounded-full border border-line-strong bg-surface font-semibold hover:bg-surface-hover">
-            I have a recovery phrase
+          <Link href="/onboarding/login" className="flex h-13 w-full items-center justify-center rounded-full border border-line-strong bg-surface font-semibold hover:bg-surface-hover">
+            Log in with password
           </Link>
           <p className="pt-2 text-center text-xs text-subtle">QD Wallet never sees your recovery phrase or keys.</p>
         </div>

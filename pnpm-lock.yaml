@@ -71,6 +71,9 @@ importers:
       '@radix-ui/react-visually-hidden':
         specifier: 1.2.11
         version: 1.2.11(@types/react-dom@19.3.0(@types/react@19.3.0))(@types/react@19.3.0)(react-dom@19.3.0(react@19.3.0))(react@19.3.0)
+      '@serenity-kit/opaque':
+        specifier: 1.1.0
+        version: 1.1.0
       '@tanstack/react-query':
         specifier: 5.103.2
         version: 5.103.2(react@19.3.0)
@@ -218,7 +221,7 @@ importers:
         version: 2.81.0(bn.js@5.2.5)(react-native@0.88.1(@babel/core@7.29.13)(@types/react@19.3.0)(react@19.3.0))
       '@hiero-ledger/proto':
         specifier: npm:@hashgraph/proto@2.26.0-beta.3
-        version: '@hashgraph/proto@2.26.0-beta.3(ansi-regex@6.2.2)(ansi-styles@6.2.3)(debug@4.4.1)(protobufjs@8.8.1)(strip-ansi@7.1.2)'
+        version: '@hashgraph/proto@2.26.0-beta.3(ansi-regex@6.2.2)(ansi-styles@6.2.3)(debug@4.4.3)(protobufjs@8.8.1)(strip-ansi@7.1.2)'
       '@noble/curves':
         specifier: 2.4.0
         version: 2.4.0
@@ -1314,6 +1317,10 @@ packages:
 
   '@scure/btc-signer@2.4.1':
     resolution: {integrity: sha512-ch6h66o9nPhEoe/KciMMUJeH2MBPB8UAJI1if35Fxl6885lKTsc9YoCRqTW0/RjI0Vv9GSg1tmKtHHODyAw81g==}
+
+  '@serenity-kit/opaque@1.1.0':
+    resolution: {integrity: sha512-Y6v/+hRMn0MdMEk5+/ArM0vPIiFfFEbdTZc7oAx+cWyvGODGezAQ/sMjXBVogf7NsS9z9EV0Ve5paZCVULuedw==}
+    hasBin: true
 
   '@sinclair/typebox@0.27.12':
     resolution: {integrity: sha512-hhyNJ+nbR6ZR7pToHvllEFun9TL0sbL+tk/ON75lo+Xas054uez98qRbsuNt7MBCyZKK4+8Yli/OAGZhmfBZ/g==}
@@ -3311,6 +3318,15 @@ snapshots:
       protobufjs: 8.8.1
       strip-ansi: 7.1.2
 
+  '@hashgraph/proto@2.26.0-beta.3(ansi-regex@6.2.2)(ansi-styles@6.2.3)(debug@4.4.3)(protobufjs@8.8.1)(strip-ansi@7.1.2)':
+    dependencies:
+      ansi-regex: 6.2.2
+      ansi-styles: 6.2.3
+      debug: 4.4.3
+      long: 5.3.1
+      protobufjs: 8.8.1
+      strip-ansi: 7.1.2
+
   '@hashgraph/sdk@2.81.0(bn.js@5.2.5)(react-native@0.88.1(@babel/core@7.29.13)(@types/react@19.3.0)(react@19.3.0))':
     dependencies:
       '@ethersproject/abi': 5.8.0
@@ -3952,6 +3968,8 @@ snapshots:
       '@noble/hashes': 2.4.0
       '@scure/base': 2.4.0
       micro-packed: 0.11.1
+
+  '@serenity-kit/opaque@1.1.0': {}
 
   '@sinclair/typebox@0.27.12': {}
 

@@ -35,7 +35,20 @@ type inventoryEntry struct {
 	BoundCount                                  int
 }
 
-func verifyRoomMessage(chain string, w *store.SharedWallet, account string, member *store.SharedMember, m roomMessage) bool {
+// verifyRoomMessage checks a stored relay message against the member's
+// current device key or, after an ADR 0025 seat re-link, any device key the
+// member had before (previousKeys). New messages are only accepted from the
+// current key by the relays themselves.
+func verifyRoomMessage(chain string, w *store.SharedWallet, account string, member *store.SharedMember, previousKeys [][]byte, m roomMessage) bool {
+	for _, key := range append([][]byte{member.DevicePublicKey}, previousKeys...) {
+		if verifyRoomMessageWith(chain, w, account, key, m) {
+			return true
+		}
+	}
+	return false
+}
+
+func verifyRoomMessageWith(chain string, w *store.SharedWallet, account string, devicePublicKey []byte, m roomMessage) bool {
 	domain := "QDWallet-BitcoinRelay/v1"
 	if chain == "hedera" {
 		domain = "QDWallet-HederaRelay/v1"
@@ -45,7 +58,7 @@ func verifyRoomMessage(chain string, w *store.SharedWallet, account string, memb
 	body, _ := json.Marshal(value)
 	digest := sha256.Sum256(body)
 	signature, err := base64.RawURLEncoding.DecodeString(m.Signature)
-	key, e := x509.ParsePKIXPublicKey(member.DevicePublicKey)
+	key, e := x509.ParsePKIXPublicKey(devicePublicKey)
 	public, ok := key.(*ecdsa.PublicKey)
 	return err == nil && e == nil && ok && len(signature) == 64 && ecdsa.Verify(public, digest[:], new(big.Int).SetBytes(signature[:32]), new(big.Int).SetBytes(signature[32:]))
 }
@@ -63,6 +76,20 @@ func (s *Coordinator) inventory(ctx context.Context, w *store.SharedWallet) ([]i
 		if m.Status == store.MemberActive {
 			byID[m.ID.String()] = m
 		}
+	}
+	history := map[string][][]byte{}
+	previousKeys := func(m *store.SharedMember) [][]byte {
+		if keys, ok := history[m.ID.String()]; ok {
+			return keys
+		}
+		var keys [][]byte
+		if list, err := s.st.SharedWallets().ListMemberDeviceKeys(ctx, m.ID); err == nil {
+			for _, k := range list {
+				keys = append(keys, k.PublicKey)
+			}
+		}
+		history[m.ID.String()] = keys
+		return keys
 	}
 	keygen, parts, err := s.st.SharedWallets().GetKeyGeneration(ctx, *w.KeyGenerationID)
 	if err != nil {
@@ -129,7 +156,7 @@ func (s *Coordinator) inventory(ctx context.Context, w *store.SharedWallet) ([]i
 					continue
 				}
 				member := byID[message.From]
-				if member == nil || !verifyRoomMessage(chain, w, accountID.String(), member, message) {
+				if member == nil || !verifyRoomMessage(chain, w, accountID.String(), member, previousKeys(member), message) {
 					return nil, nil, invalid("native policy message authentication failed")
 				}
 				decoded, err := base64.RawURLEncoding.DecodeString(message.Payload)

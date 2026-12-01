@@ -98,6 +98,79 @@ paths:
         "400": { $ref: "#/components/responses/Problem" }
         "401": { $ref: "#/components/responses/Problem" }
         "409": { $ref: "#/components/responses/Problem" }
+  /v1/auth/recover/challenge:
+    post:
+      tags: [auth, recovery]
+      operationId: createRecoverChallenge
+      description: >-
+        ADR 0025 phrase recovery. Issues a single-use challenge bound to a NEW device key, the
+        recovery key derived from the user's recovery phrase, and the origin. Both keys sign
+        `message`, which is `QDWallet-Recover|v1|{origin}|{challengeId}|{nonce}|{issuedAt}|{sha256hex(deviceSpki)}|{sha256hex(recoverySpki)}`.
+      parameters: [{ $ref: "#/components/parameters/ClientType" }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [devicePublicKey, recoveryPublicKey]
+              properties:
+                devicePublicKey: { type: string, description: base64url SPKI DER, P-256 }
+                recoveryPublicKey: { type: string, description: base64url SPKI DER, P-256 }
+      responses:
+        "200":
+          description: Challenge
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [challengeId, nonce, message, expiresAt]
+                properties:
+                  challengeId: { type: string, format: uuid }
+                  nonce: { type: string }
+                  message: { type: string }
+                  expiresAt: { type: string, format: date-time }
+        "400": { $ref: "#/components/responses/Problem" }
+  /v1/auth/recover:
+    post:
+      tags: [auth, recovery]
+      operationId: recoverAccount
+      description: >-
+        Redeems a recover challenge signed by both keys. The device joins the EXISTING account
+        that enrolled the recovery key (no new user). With `revokeOtherDevices`, every other
+        device of the account and its sessions are revoked in the same transaction.
+        404 NO_ACCOUNT_FOR_PHRASE when no account uses the phrase; nothing is created.
+      parameters: [{ $ref: "#/components/parameters/ClientType" }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [challengeId, deviceSignature, recoverySignature, platform]
+              properties:
+                challengeId: { type: string, format: uuid }
+                deviceSignature: { type: string, description: base64url IEEE P1363 }
+                recoverySignature: { type: string, description: base64url IEEE P1363 }
+                platform: { type: string, enum: [web, ios, android] }
+                label: { type: string, maxLength: 64 }
+                revokeOtherDevices: { type: boolean, default: false }
+      responses:
+        "200":
+          description: Session on the recovered account, plus the ids of revoked devices
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - { $ref: "#/components/schemas/Session" }
+                  - type: object
+                    required: [revokedDevices]
+                    properties:
+                      revokedDevices: { type: array, items: { type: string, format: uuid } }
+        "400": { $ref: "#/components/responses/Problem" }
+        "401": { $ref: "#/components/responses/Problem" }
+        "404": { $ref: "#/components/responses/Problem" }
+        "409": { $ref: "#/components/responses/Problem" }
   /v1/auth/login:
     post:
       tags: [auth]
@@ -164,6 +237,266 @@ paths:
                   deviceId: { type: string, format: uuid }
         "401": { $ref: "#/components/responses/Problem" }
 
+  /v1/recovery:
+    get:
+      tags: [recovery]
+      operationId: getRecoveryStatus
+      security: [{ cookieAuth: [] }, { bearerAuth: [] }]
+      responses:
+        "200":
+          description: The signed-in user's recovery methods
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [seed, password]
+                properties:
+                  seed:
+                    type: object
+                    required: [enrolled]
+                    properties:
+                      enrolled: { type: boolean }
+                      createdAt: { type: string, format: date-time }
+                      lastUsedAt: { type: string, format: date-time }
+                  password:
+                    type: object
+                    required: [enabled]
+                    properties:
+                      enabled: { type: boolean }
+                      username: { type: string }
+                      createdAt: { type: string, format: date-time }
+                      lastUsedAt: { type: string, format: date-time }
+  /v1/recovery/seed:
+    post:
+      tags: [recovery]
+      operationId: enrolRecoveryPhraseKey
+      description: >-
+        Enrols the recovery-phrase key for the signed-in account. `signature` is by the
+        recovery key over `QDWallet-RecoveryEnroll|v1|{origin}|{userId}|{deviceId}|{sha256hex(recoverySpki)}|{issuedAt}`,
+        with `issuedAt` (unix seconds) within 5 minutes of server time. Re-enrolling the same key
+        returns 200. 409 RECOVERY_KEY_IN_USE when another account already uses this phrase
+        (recover it instead); 409 SEED_ALREADY_ENROLLED when this account has a different phrase.
+      security: [{ cookieAuth: [] }, { bearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [recoveryPublicKey, issuedAt, signature]
+              properties:
+                recoveryPublicKey: { type: string, description: base64url SPKI DER, P-256 }
+                issuedAt: { type: integer, format: int64 }
+                signature: { type: string, description: base64url IEEE P1363 }
+      responses:
+        "200": { description: Already enrolled }
+        "201": { description: Enrolled }
+        "400": { $ref: "#/components/responses/Problem" }
+        "401": { $ref: "#/components/responses/Problem" }
+        "409": { $ref: "#/components/responses/Problem" }
+  /v1/recovery/password/register/start:
+    post:
+      tags: [recovery]
+      operationId: passwordRecoveryRegisterStart
+      description: >-
+        ADR 0025 password recovery (OPAQUE, RFC 9807; ristretto255-SHA512, 3DH, empty context).
+        Client identity = the normalised (lower-case) username; server identity = the web
+        origin's host (returned as serverIdentity). Requires an enrolled recovery-phrase key.
+        Only enabled when ENABLE_PASSWORD_RECOVERY=true.
+      security: [{ cookieAuth: [] }, { bearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [username, registrationRequest]
+              properties:
+                username: { type: string, pattern: "^[a-z0-9][a-z0-9_.-]{2,31}$" }
+                registrationRequest: { type: string, description: base64url }
+      responses:
+        "200":
+          description: OPAQUE registration response
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  registrationResponse: { type: string }
+                  serverIdentity: { type: string }
+        "400": { $ref: "#/components/responses/Problem" }
+        "409": { $ref: "#/components/responses/Problem" }
+  /v1/recovery/password/register/finish:
+    post:
+      tags: [recovery]
+      operationId: passwordRecoveryRegisterFinish
+      description: >-
+        Stores the OPAQUE registration record and the recovery bundle (the phrase entropy,
+        AES-256-GCM under HKDF(exportKey, "QDWallet-RecoveryBundle|v1|kek")). Re-registering
+        replaces both (password change). 409 USERNAME_TAKEN.
+      security: [{ cookieAuth: [] }, { bearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [username, registrationRecord, bundle]
+              properties:
+                username: { type: string }
+                registrationRecord: { type: string }
+                bundle:
+                  type: object
+                  required: [version, nonce, ciphertext]
+                  properties:
+                    version: { type: integer, minimum: 1 }
+                    nonce: { type: string, description: base64url, 12 bytes }
+                    ciphertext: { type: string, description: base64url, at most 4096 bytes }
+      responses:
+        "200": { description: Password recovery enabled }
+        "400": { $ref: "#/components/responses/Problem" }
+        "409": { $ref: "#/components/responses/Problem" }
+  /v1/recovery/password:
+    delete:
+      tags: [recovery]
+      operationId: disablePasswordRecovery
+      security: [{ cookieAuth: [] }, { bearerAuth: [] }]
+      responses:
+        "204": { description: Record and bundle deleted }
+  /v1/recovery/password/login/start:
+    post:
+      tags: [recovery]
+      operationId: passwordRecoveryLoginStart
+      description: >-
+        Unauthenticated, rate-limited. Unknown usernames get a fake record. 429 LOCKED (with
+        Retry-After and lockedUntil) after 5 failures, for 15 minutes doubling up to 24 hours.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [username, startLoginRequest]
+              properties:
+                username: { type: string }
+                startLoginRequest: { type: string, description: base64url KE1 }
+      responses:
+        "200":
+          description: KE2
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  loginId: { type: string, format: uuid }
+                  loginResponse: { type: string }
+                  serverIdentity: { type: string }
+        "429": { $ref: "#/components/responses/Problem" }
+  /v1/recovery/password/login/finish:
+    post:
+      tags: [recovery]
+      operationId: passwordRecoveryLoginFinish
+      description: >-
+        Verifies KE3. On success returns a one-use grant (5 minutes) that can only read the
+        recovery bundle; account access still requires the phrase-derived key (/v1/auth/recover).
+        401 INVALID_CREDENTIALS for a wrong password or unknown username alike.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [loginId, finishLoginRequest]
+              properties:
+                loginId: { type: string, format: uuid }
+                finishLoginRequest: { type: string, description: base64url KE3 }
+      responses:
+        "200":
+          description: Grant
+          content:
+            application/json:
+              schema: { type: object, properties: { grant: { type: string } } }
+        "401": { $ref: "#/components/responses/Problem" }
+        "429": { $ref: "#/components/responses/Problem" }
+  /v1/recovery/password/bundle:
+    post:
+      tags: [recovery]
+      operationId: passwordRecoveryBundle
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, required: [grant], properties: { grant: { type: string } } }
+      responses:
+        "200":
+          description: The encrypted recovery bundle
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  version: { type: integer }
+                  nonce: { type: string }
+                  ciphertext: { type: string }
+        "401": { $ref: "#/components/responses/Problem" }
+  /v1/recovery/share-escrows:
+    get:
+      tags: [recovery]
+      operationId: listShareEscrows
+      security: [{ cookieAuth: [] }, { bearerAuth: [] }]
+      responses:
+        "200": { description: "The caller's phrase-encrypted shares: { escrows: [{ walletId, keygenId, partyIndex, envelope, updatedAt }] }" }
+  /v1/recovery/share-escrows/{keygenId}:
+    put:
+      tags: [recovery]
+      operationId: putShareEscrow
+      description: Only for a key generation in which the caller holds `partyIndex`. Envelope at most 64 KiB.
+      security: [{ cookieAuth: [] }, { bearerAuth: [] }]
+      parameters:
+        - { name: keygenId, in: path, required: true, schema: { type: string, format: uuid } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [walletId, partyIndex, envelope]
+              properties:
+                walletId: { type: string, format: uuid }
+                partyIndex: { type: integer }
+                envelope: { type: string }
+      responses:
+        "204": { description: Stored }
+        "403": { $ref: "#/components/responses/Problem" }
+        "404": { $ref: "#/components/responses/Problem" }
+  /v1/recovery/policy-escrows:
+    get:
+      tags: [recovery]
+      operationId: listPolicyEscrows
+      security: [{ cookieAuth: [] }, { bearerAuth: [] }]
+      responses:
+        "200": { description: "{ escrows: [{ chain, policyId, walletId?, envelope, updatedAt }] }" }
+  /v1/recovery/policy-escrows/{chain}/{policyId}:
+    put:
+      tags: [recovery]
+      operationId: putPolicyEscrow
+      security: [{ cookieAuth: [] }, { bearerAuth: [] }]
+      parameters:
+        - { name: chain, in: path, required: true, schema: { type: string, enum: [bitcoin, hedera] } }
+        - { name: policyId, in: path, required: true, schema: { type: string } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [envelope]
+              properties:
+                walletId: { type: string, format: uuid }
+                envelope: { type: string, description: at most 1 MiB }
+      responses:
+        "204": { description: Stored }
+        "404": { $ref: "#/components/responses/Problem" }
   /v1/devices:
     get:
       tags: [devices]
@@ -785,6 +1118,42 @@ paths:
         "200": { description: History page, content: { application/json: { schema: { type: object, properties: { items: { type: array, items: { type: object, additionalProperties: true } }, nextCursor: { type: string } } } } } }
         "404": { $ref: "#/components/responses/Problem" }
         "503": { $ref: "#/components/responses/Problem" }
+  /v1/shared-wallets/relink:
+    post:
+      tags: [shared-wallets, recovery]
+      operationId: relinkSharedWalletSeats
+      description: >-
+        ADR 0025. Moves every live shared-wallet membership of the signed-in user to the calling
+        device, after an account recovery. `signature` is by the account's recovery-phrase key over
+        `QDWallet-SeatRelink|v1|{origin}|{userId}|{deviceId}|{sha256hex(deviceSpki)}|{issuedAt}`
+        (issuedAt within 5 minutes), so a device session alone cannot move seats. Previous device
+        keys are kept for verifying earlier artefacts. Open key generations the member takes part
+        in, and signing sessions where it is a signer, are ended. Other participants see
+        `deviceRelinkedAt` on the member. 409 NO_RECOVERY_KEY when no phrase key is enrolled.
+      security: [{ cookieAuth: [] }, { bearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [issuedAt, signature]
+              properties:
+                issuedAt: { type: integer, format: int64 }
+                signature: { type: string, description: base64url IEEE P1363 }
+      responses:
+        "200":
+          description: Wallets whose seat moved to this device
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [relinkedWallets]
+                properties:
+                  relinkedWallets: { type: array, items: { type: string, format: uuid } }
+        "400": { $ref: "#/components/responses/Problem" }
+        "401": { $ref: "#/components/responses/Problem" }
+        "409": { $ref: "#/components/responses/Problem" }
   /v1/shared-wallets:
     get:
       tags: [shared-wallets]

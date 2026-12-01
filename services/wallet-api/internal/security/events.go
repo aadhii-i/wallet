@@ -14,6 +14,15 @@ const (
 	EventLogin               = "login"
 	EventDeviceRevoked       = "device_revoked"
 	EventRefreshTokenReuse   = "refresh_token_reuse"
+
+	// Account and shared-wallet recovery (ADR 0025).
+	EventRecoveryMethodAdded     = "recovery_method_added"
+	EventRecoveryMethodRemoved   = "recovery_method_removed"
+	EventAccountRecovered        = "account_recovered"
+	EventSharedSeatRelinked      = "shared_seat_relinked"
+	EventPasswordRecoveryFailed  = "password_recovery_failed"
+	EventPasswordRecoveryLocked  = "password_recovery_locked"
+	EventPasswordRecoverySuccess = "password_recovery_succeeded"
 )
 
 // ClientEventTypes is the allowlist for POST /v1/security/client-events; no

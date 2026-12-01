@@ -144,6 +144,7 @@ type Store interface {
 	Idempotency() Idempotency
 	SharedWallets() SharedWallets
 	ChainIndex() ChainIndex
+	Recovery() Recovery
 
 	// Close releases any underlying resources (DB pool, etc).
 	Close()

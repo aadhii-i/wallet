@@ -8,3 +8,4 @@ export * from './signer/keyring';
 export * from './signer/hd-signer';
 export * from './accounts';
 export * from './qd-shares';
+export * from './recovery';

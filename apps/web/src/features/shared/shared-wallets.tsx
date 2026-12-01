@@ -20,6 +20,7 @@ import {
   type VoteDecision,
 } from '@qd/rpc';
 import { getApi } from '@/lib/api';
+import { backupEscrows } from '@/lib/recovery';
 import { VaultClientError, vault } from '@/lib/vault-client';
 import { parseShareBackup, type ShareBackupKey } from '@qd/wallet-core';
 import { backupFileName, downloadText } from './share-backup-file';
@@ -726,6 +727,7 @@ function Participants({ wallet, onLeft }: { wallet: SharedWallet; onLeft: () => 
                 </span>
                 <span className="block text-xs text-subtle">
                   {p.role === 'owner' ? 'Owner' : 'Member'} · {p.status} · joined {fmtDate(p.joinedAt)}
+                  {p.deviceRelinkedAt && <> · recovered on a new device {fmtDate(p.deviceRelinkedAt)}</>}
                   {p.revokedAt ? ` · revoked ${fmtDate(p.revokedAt)}` : ''}
                 </span>
               </span>
@@ -1682,6 +1684,8 @@ function KeySetup({ wallet }: { wallet: SharedWallet }) {
         }
       }
       await api.acknowledgeShare(wallet.id, env);
+      // ADR 0025: also escrow it under the recovery phrase, so a new device can restore it.
+      void backupEscrows();
     });
 
   const passwordGate = storeLocked && (

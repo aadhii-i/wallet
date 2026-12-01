@@ -106,3 +106,49 @@ export function PhraseGrid({ words, revealed }: { words: string[]; revealed: boo
     </ol>
   );
 }
+
+/** Plain text field in the onboarding style (used for the recovery username). */
+export function TextInput({
+  id,
+  label,
+  value,
+  onChange,
+  hint,
+  error,
+  autoComplete = 'username',
+  autoFocus,
+}: {
+  id: string;
+  label: string;
+  value: string;
+  onChange: (v: string) => void;
+  hint?: string;
+  error?: string | null;
+  autoComplete?: string;
+  autoFocus?: boolean;
+}) {
+  return (
+    <div className="mb-3">
+      <label htmlFor={id} className="mb-1.5 block text-sm font-medium">
+        {label}
+      </label>
+      <input
+        id={id}
+        value={value}
+        autoFocus={autoFocus}
+        autoComplete={autoComplete}
+        autoCapitalize="off"
+        spellCheck={false}
+        onChange={(e) => onChange(e.target.value)}
+        aria-invalid={!!error}
+        aria-describedby={hint || error ? `${id}-note` : undefined}
+        className={`h-12 w-full rounded-xl border bg-surface px-4 outline-none transition-colors focus:border-primary ${error ? 'border-danger' : 'border-line-strong'}`}
+      />
+      {(error || hint) && (
+        <p id={`${id}-note`} className={`mt-1.5 text-xs ${error ? 'text-danger' : 'text-subtle'}`}>
+          {error ?? hint}
+        </p>
+      )}
+    </div>
+  );
+}

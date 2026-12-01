@@ -104,6 +104,17 @@ Shared-wallet execution runs only on public testnets. Production accepts a relay
 
 The web build also needs `NEXT_PUBLIC_ENABLE_SHARED_WALLETS=true`.
 
+### Account recovery (ADR 0025)
+
+Recovery with the recovery phrase needs no settings. Username + password login is optional:
+
+| Variable | Value |
+|---|---|
+| `ENABLE_PASSWORD_RECOVERY` | `true` to offer "Log in with password" |
+| `OPAQUE_SERVER_SETUP` | Secret, required in production when password login is on. Generate once with `go run ./cmd/wallet-api opaque-setup` (or `wallet-api opaque-setup` in the image) and keep it with `JWT_SIGNING_KEY`. **Losing or changing it disables password login for every user** (the phrase still works, and users can turn password login on again). |
+
+Deploying the release that adds migration 00018: set `MIGRATE_ON_START=true` for that one deploy, check the log for version 18, then set it back to `false`.
+
 ### Never set in production
 
 The API refuses some of these at startup:
@@ -165,9 +176,9 @@ Each fails fast with a one-line message. Messages name the variable, never its v
 
 ## Migrations
 
-- The 8 embedded goose migrations run at startup **only** when `MIGRATE_ON_START=true`. They run before the API connects its pool, and nothing locks them against a second instance running them at the same time.
+- The embedded goose migrations (up to `00018_account_recovery`) run at startup **only** when `MIGRATE_ON_START=true`. They run before the API connects its pool, and nothing locks them against a second instance running them at the same time.
 - They need the `citext` extension (`CREATE EXTENSION IF NOT EXISTS citext`). Confirm Render Postgres allows it before the first deploy.
-- **First deploy:** use a fresh, empty database, one instance and `MIGRATE_ON_START=true`. Check the log for `goose: successfully migrated database to version: 13`, then set `MIGRATE_ON_START=false`.
+- **First deploy:** use a fresh, empty database, one instance and `MIGRATE_ON_START=true`. Check the log for `goose: successfully migrated database to version: 18`, then set `MIGRATE_ON_START=false`.
 - **Later deploys with new migrations:** set it to `true` for that one deploy.
 - A database ever initialised by the GitHub shared-wallet build needs its migration history reconciled first; see `INTEGRATION.md`.
 
@@ -194,7 +205,7 @@ The image has no shell.
 
 These checks were run against a local production configuration (`APP_ENV=production`, env key manager, Postgres store) on a throwaway database, never the Render one:
 
-- Every migration applied from empty, up to version 13. A restart reported no migrations to run.
+- Every migration applied from empty, up to version 18 (00018 also verified down and up again on a Neon test branch). A restart reported no migrations to run.
 - `/healthz` returned 200. No dev key directory was created, and none of the secrets appeared in the logs.
 - The browser full-stack test passed on desktop and mobile. It covers:
   - device login with tokens signed by the env key manager;

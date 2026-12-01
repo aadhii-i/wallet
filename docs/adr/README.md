@@ -28,3 +28,4 @@
 ADR 0013 (threshold ECDSA for EVM EOAs) is still open. D1 showed that QD is a lattice scheme, not threshold ECDSA, so 0013 is only needed if ECDSA MPC accounts are still wanted.
 
 - [0024: Native shared-wallet release hardening and coordinated migration](0024-native-shared-wallet-release-hardening.md) — approved lifecycle; local hardening implemented; release gates pending.
+- [0025: Account and shared-wallet recovery](0025-account-and-shared-wallet-recovery.md) — recovery phrase or username + password (OPAQUE); accepted, implementation in progress.

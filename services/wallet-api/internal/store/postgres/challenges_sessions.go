@@ -14,18 +14,18 @@ import (
 type challengesRepo struct{ pool *pgxpool.Pool }
 
 func (r *challengesRepo) Create(ctx context.Context, c *store.Challenge) error {
-	_, err := r.pool.Exec(ctx, `INSERT INTO challenges (id, public_key, nonce, message, origin, client_type, expires_at, created_at)
-		VALUES ($1,$2,$3,$4,$5,$6,$7,$8)
+	_, err := r.pool.Exec(ctx, `INSERT INTO challenges (id, public_key, nonce, message, origin, client_type, expires_at, created_at, purpose, recovery_public_key)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)
 		ON CONFLICT (id) DO UPDATE SET expires_at = EXCLUDED.expires_at`,
-		c.ID, c.PublicKey, c.Nonce, c.Message, c.Origin, c.ClientType, c.ExpiresAt, c.CreatedAt)
+		c.ID, c.PublicKey, c.Nonce, c.Message, c.Origin, c.ClientType, c.ExpiresAt, c.CreatedAt, challengePurpose(c.Purpose), c.RecoveryPublicKey)
 	return err
 }
 
 func (r *challengesRepo) Get(ctx context.Context, id uuid.UUID) (*store.Challenge, error) {
-	row := r.pool.QueryRow(ctx, `SELECT id, public_key, nonce, message, origin, client_type, expires_at, used_at, created_at
+	row := r.pool.QueryRow(ctx, `SELECT id, public_key, nonce, message, origin, client_type, expires_at, used_at, created_at, purpose, recovery_public_key
 		FROM challenges WHERE id=$1`, id)
 	var c store.Challenge
-	if err := row.Scan(&c.ID, &c.PublicKey, &c.Nonce, &c.Message, &c.Origin, &c.ClientType, &c.ExpiresAt, &c.UsedAt, &c.CreatedAt); err != nil {
+	if err := row.Scan(&c.ID, &c.PublicKey, &c.Nonce, &c.Message, &c.Origin, &c.ClientType, &c.ExpiresAt, &c.UsedAt, &c.CreatedAt, &c.Purpose, &c.RecoveryPublicKey); err != nil {
 		return nil, mapNotFound(err)
 	}
 	return &c, nil
@@ -38,10 +38,10 @@ func (r *challengesRepo) Get(ctx context.Context, id uuid.UUID) (*store.Challeng
 // "already used" apart from "never existed".
 func (r *challengesRepo) ClaimChallenge(ctx context.Context, id uuid.UUID) (*store.Challenge, error) {
 	row := r.pool.QueryRow(ctx, `UPDATE challenges SET used_at=$1 WHERE id=$2 AND used_at IS NULL
-		RETURNING id, public_key, nonce, message, origin, client_type, expires_at, used_at, created_at`,
+		RETURNING id, public_key, nonce, message, origin, client_type, expires_at, used_at, created_at, purpose, recovery_public_key`,
 		time.Now().UTC(), id)
 	var c store.Challenge
-	err := row.Scan(&c.ID, &c.PublicKey, &c.Nonce, &c.Message, &c.Origin, &c.ClientType, &c.ExpiresAt, &c.UsedAt, &c.CreatedAt)
+	err := row.Scan(&c.ID, &c.PublicKey, &c.Nonce, &c.Message, &c.Origin, &c.ClientType, &c.ExpiresAt, &c.UsedAt, &c.CreatedAt, &c.Purpose, &c.RecoveryPublicKey)
 	if err == nil {
 		return &c, nil
 	}
@@ -133,4 +133,12 @@ func (r *refreshTokensRepo) ClaimRotation(ctx context.Context, hash []byte) (uui
 		return uuid.UUID{}, false, store.ErrNotFound
 	}
 	return existing.SessionID, false, nil
+}
+
+// challengePurpose stores an empty purpose as "auth" (the column default).
+func challengePurpose(p string) string {
+	if p == "" {
+		return store.ChallengePurposeAuth
+	}
+	return p
 }

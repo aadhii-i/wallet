@@ -222,6 +222,14 @@ type SharedWallets interface {
 	SharedKeygens
 	SharedSigning
 
+	// RelinkMemberDevice binds every live (not revoked) membership of
+	// d.UserID to device d (ADR 0025 seat re-link), recording each previous
+	// binding in the device-key history. Memberships already bound to d are
+	// left as they are. Returns the memberships that changed.
+	RelinkMemberDevice(ctx context.Context, d *Device, at time.Time) ([]*SharedMember, error)
+	// ListMemberDeviceKeys returns a member's previous device keys, oldest first.
+	ListMemberDeviceKeys(ctx context.Context, memberID uuid.UUID) ([]*MemberDeviceKey, error)
+
 	// CreateWallet inserts the wallet and its owner member together.
 	CreateWallet(ctx context.Context, w *SharedWallet, owner *SharedMember) error
 	GetWallet(ctx context.Context, walletID uuid.UUID) (*SharedWallet, error)

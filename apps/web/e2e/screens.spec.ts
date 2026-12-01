@@ -13,14 +13,16 @@ for (const scheme of ['dark', 'light'] as const) {
     await page.goto('/onboarding');
     await expect(page.getByRole('heading', { name: 'Welcome to QD Wallet' })).toBeVisible();
     await shot('01-welcome');
-    await page.getByRole('link', { name: 'I have a recovery phrase' }).click();
+    await page.getByRole('link', { name: 'Log in with password' }).click();
+    await page.getByRole('link', { name: 'Forgot password? Use your recovery phrase' }).click();
     await page.getByLabel('Word 1', { exact: true }).fill(MNEMONIC);
     await shot('02-import');
     await page.getByRole('button', { name: 'Continue' }).click();
     await page.getByLabel('New password', { exact: true }).fill(PW);
     await page.getByLabel('Confirm password').fill(PW);
     await page.getByRole('button', { name: 'Import wallet' }).click();
-    await page.getByRole('button', { name: 'Open wallet' }).click({ timeout: 30_000 });
+    // ADR 0025: a phrase that already has an account ends on "Your account is back".
+    await page.getByRole('button', { name: /^(Open wallet|Continue)$/ }).click({ timeout: 30_000 });
     await expect(page.getByLabel('Total balance')).toContainText('$', { timeout: 30_000 });
     await page.waitForTimeout(800);
     await shot('03-home');
@@ -41,9 +43,9 @@ for (const scheme of ['dark', 'light'] as const) {
     await page.getByLabel('Amount in ETH').fill('1.25');
     await shot('07-amount');
     await page.getByRole('button', { name: 'Continue' }).click();
-    await expect(page.getByRole('button', { name: 'Confirm' })).toBeEnabled({ timeout: 20_000 });
+    await expect(page.getByRole('button', { name: 'Confirm', exact: true })).toBeEnabled({ timeout: 20_000 });
     await shot('08-review');
-    await page.getByRole('button', { name: 'Confirm' }).click();
+    await page.getByRole('button', { name: 'Confirm', exact: true }).click();
     await expect(page.getByRole('heading', { name: 'Transaction confirmed' })).toBeVisible({ timeout: 30_000 });
     await page.waitForTimeout(600);
     await shot('09-confirmed');
