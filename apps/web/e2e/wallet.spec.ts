@@ -117,7 +117,7 @@ test.describe('onboarding → receive → send', () => {
       const n = Number(/#(\d+)/.exec(legend)![1]);
       await page.locator('fieldset', { hasText: legend }).getByRole('button', { name: words[n - 1]!, exact: true }).click();
     }
-    await page.getByRole('button', { name: 'Confirm' }).click();
+    await page.getByRole('button', { name: 'Confirm', exact: true }).click();
     await expect(page.getByRole('heading', { name: 'Your wallet is ready' })).toBeVisible();
     await page.getByRole('button', { name: 'Open wallet' }).click();
     await expect(page).toHaveURL(/\/home/);
@@ -153,7 +153,7 @@ test.describe('onboarding → receive → send', () => {
     }
     await expect(page.getByText('0.1 ETH').first()).toBeVisible();
     const before = BigInt((await rpc('eth_getBalance', [RECIPIENT, 'latest'])) as string);
-    await page.getByRole('button', { name: 'Confirm' }).click();
+    await page.getByRole('button', { name: 'Confirm', exact: true }).click();
     await expect(page.getByRole('heading', { name: 'Transaction confirmed' })).toBeVisible({ timeout: 30_000 });
     const after = BigInt((await rpc('eth_getBalance', [RECIPIENT, 'latest'])) as string);
     expect(after - before).toBe(100_000_000_000_000_000n);
@@ -310,7 +310,7 @@ test.describe('full stack through wallet-api', () => {
     await page.getByRole('button', { name: 'Continue' }).click();
     await page.getByLabel('Amount in ETH').fill('0.05');
     await page.getByRole('button', { name: 'Continue' }).click();
-    await page.getByRole('button', { name: 'Confirm' }).click();
+    await page.getByRole('button', { name: 'Confirm', exact: true }).click();
     await expect(page.getByRole('heading', { name: 'Transaction confirmed' })).toBeVisible({ timeout: 30_000 });
 
     // Device + security events are served by the backend.

@@ -43,9 +43,9 @@ for (const scheme of ['dark', 'light'] as const) {
     await page.getByLabel('Amount in ETH').fill('1.25');
     await shot('07-amount');
     await page.getByRole('button', { name: 'Continue' }).click();
-    await expect(page.getByRole('button', { name: 'Confirm' })).toBeEnabled({ timeout: 20_000 });
+    await expect(page.getByRole('button', { name: 'Confirm', exact: true })).toBeEnabled({ timeout: 20_000 });
     await shot('08-review');
-    await page.getByRole('button', { name: 'Confirm' }).click();
+    await page.getByRole('button', { name: 'Confirm', exact: true }).click();
     await expect(page.getByRole('heading', { name: 'Transaction confirmed' })).toBeVisible({ timeout: 30_000 });
     await page.waitForTimeout(600);
     await shot('09-confirmed');

@@ -37,7 +37,7 @@ async function createLocalWallet(page: Page) {
     const n = Number(/#(\d+)/.exec(legend)![1]);
     await page.locator('fieldset', { hasText: legend }).getByRole('button', { name: words[n - 1]!, exact: true }).click();
   }
-  await page.getByRole('button', { name: 'Confirm' }).click();
+  await page.getByRole('button', { name: 'Confirm', exact: true }).click();
   await expect(page.getByRole('heading', { name: 'Your wallet is ready' })).toBeVisible();
   await page.getByRole('button', { name: 'Open wallet' }).click();
   await expect(page).toHaveURL(/\/home/);
