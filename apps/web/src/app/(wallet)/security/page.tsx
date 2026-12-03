@@ -3,9 +3,10 @@ import { useEffect, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { motion } from 'motion/react';
 import { AlertTriangle, KeyRound, Laptop, Lock, ShieldCheck, Smartphone } from 'lucide-react';
-import { checkPasswordStrength } from '@qd/wallet-core';
+import { checkPasswordStrength, isRecoveryPasswordStrong } from '@qd/wallet-core';
 import { getApi } from '@/lib/api';
 import { toast, useSession } from '@/lib/store';
+import { enrolPasswordRecovery } from '@/lib/password-recovery';
 import { reportEvent } from '@/lib/sync';
 import { vault, VaultClientError } from '@/lib/vault-client';
 import { Button } from '@/components/ui/button';
@@ -30,7 +31,7 @@ export default function SecurityPage() {
           <div className="flex-1">
             <h2 className="font-semibold">Recovery phrase</h2>
             <p className="text-sm text-muted">{backedUp ? 'Backed up. Keep it offline and private.' : 'Not backed up yet. Back it up to avoid losing access.'}</p>
-            <p className="mt-2 text-xs text-muted">Restores individual wallet keys. Shared signing also needs each participant’s encrypted share backup and registered device access. A phrase alone does not restore shared signing.</p>
+            <p className="mt-2 text-xs text-muted">Restores individual keys and can recover your account. Shared signing also needs encrypted share and policy backups, with device access restored through account recovery. Keep separate backup files too.</p>
           </div>
         </div>
         <Button variant="secondary" block className="mt-4" onClick={() => setReveal(true)}>
@@ -144,6 +145,10 @@ function ChangePasswordSheet({ open, onOpenChange }: { open: boolean; onOpenChan
   const [pw2, setPw2] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  // ADR 0025: password login uses the wallet password, so it must follow a change.
+  const recovery = useQuery({ queryKey: ['recovery-status'], queryFn: async () => (await getApi()).recoveryStatus(), enabled: open, retry: false });
+  const loginUsername = recovery.data?.password.enabled ? recovery.data.password.username : undefined;
+  const weakForLogin = !!loginUsername && pw.length > 0 && !isRecoveryPasswordStrong(pw);
   useEffect(() => {
     if (!open) {
       setOld('');
@@ -161,20 +166,31 @@ function ChangePasswordSheet({ open, onOpenChange }: { open: boolean; onOpenChan
           setError(null);
           try {
             await vault.call('changePassword', { oldPassword: oldPw, newPassword: pw });
-            toast.success('Password changed');
-            onOpenChange(false);
           } catch {
             setError('Current password is incorrect');
-          } finally {
             setBusy(false);
+            return;
           }
+          if (loginUsername) {
+            try {
+              await enrolPasswordRecovery(loginUsername, pw);
+              toast.success('Password changed', 'Password login now uses the new password.');
+            } catch {
+              toast.error('Password changed, but password login still uses the old one', 'Update it in Settings → Recovery, or turn it off.');
+            }
+          } else {
+            toast.success('Password changed');
+          }
+          setBusy(false);
+          onOpenChange(false);
         }}
       >
         <PasswordInput id="old-pw" label="Current password" value={oldPw} onChange={setOld} autoComplete="current-password" error={error} autoFocus />
         <PasswordInput id="new-pw" label="New password" value={pw} onChange={setPw} />
         <StrengthMeter password={pw} />
         <PasswordInput id="new-pw2" label="Confirm new password" value={pw2} onChange={setPw2} error={pw2 && pw !== pw2 ? 'Passwords don’t match' : null} />
-        <Button type="submit" block size="lg" disabled={!oldPw || !checkPasswordStrength(pw).ok || pw !== pw2} loading={busy} loadingText="Re-encrypting…">
+        {weakForLogin && <p className="mb-3 text-sm text-danger">Password login is on: use at least 12 characters mixing letters, numbers and symbols.</p>}
+        <Button type="submit" block size="lg" disabled={!oldPw || !checkPasswordStrength(pw).ok || pw !== pw2 || weakForLogin} loading={busy} loadingText="Re-encrypting…">
           Change password
         </Button>
       </form>
@@ -243,6 +259,14 @@ const EVENT_LABELS: Record<string, string> = {
   wallet_imported: 'Wallet imported',
   backup_verified: 'Backup verified',
   wallet_wiped: 'Wallet removed from device',
+  // ADR 0025 account recovery.
+  recovery_method_added: 'Recovery method turned on',
+  recovery_method_removed: 'Recovery method turned off',
+  account_recovered: 'Account recovered on a new device',
+  shared_seat_relinked: 'Shared wallets moved to a new device',
+  password_recovery_failed: 'Wrong password for password login',
+  password_recovery_locked: 'Password login locked after too many attempts',
+  password_recovery_succeeded: 'Logged in with password',
 };
 
 function Events() {

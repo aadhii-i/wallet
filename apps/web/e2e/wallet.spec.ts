@@ -43,16 +43,34 @@ async function selectAnvil(page: Page) {
   await expect(page.getByRole('button', { name: /^Network: Localhost \(Anvil\)/ })).toBeVisible();
 }
 
+/**
+ * ADR 0025: importing a phrase that already has an account ends on "Your
+ * account is back" (the device joins that account); a new phrase ends on
+ * "Your wallet is ready". Either way, continue to the wallet.
+ */
+async function finishImport(page: Page) {
+  const ready = page.getByRole('heading', { name: 'Your wallet is ready' });
+  const back = page.getByRole('heading', { name: 'Your account is back' });
+  await expect(ready.or(back)).toBeVisible({ timeout: 30_000 });
+  if (await back.isVisible()) await page.getByRole('button', { name: 'Continue' }).click();
+  else await page.getByRole('button', { name: 'Open wallet' }).click();
+}
+
+/** The phrase route is behind "Log in with password" (ADR 0025 onboarding). */
+async function openPhraseImport(page: Page) {
+  await page.getByRole('link', { name: 'Log in with password' }).click();
+  await page.getByRole('link', { name: 'Forgot password? Use your recovery phrase' }).click();
+}
+
 async function restore(page: Page, phrase: string) {
   await page.goto('/onboarding');
-  await page.getByRole('link', { name: 'I have a recovery phrase' }).click();
+  await openPhraseImport(page);
   await page.getByLabel('Word 1', { exact: true }).fill(phrase);
   await page.getByRole('button', { name: 'Continue' }).click();
   await page.getByLabel('New password', { exact: true }).fill(PASSWORD);
   await page.getByLabel('Confirm password').fill(PASSWORD);
   await page.getByRole('button', { name: 'Import wallet' }).click();
-  await expect(page.getByRole('heading', { name: 'Your wallet is ready' })).toBeVisible({ timeout: 30_000 });
-  await page.getByRole('button', { name: 'Open wallet' }).click();
+  await finishImport(page);
 }
 
 async function unlock(page: Page) {
@@ -62,8 +80,9 @@ async function unlock(page: Page) {
   await expect(page).toHaveURL(/\/home/, { timeout: 20_000 });
 }
 
-// Header and account sheet show 6 leading and 6 trailing characters of an EVM address.
+// The compact header and the account sheet use different address abbreviations.
 const short = (a: string) => `${a.slice(0, 6)}…${a.slice(-6)}`;
+const headerShort = (a: string) => `${a.slice(0, 4)}…${a.slice(-4)}`;
 
 test.describe('onboarding → receive → send', () => {
   test('creates a wallet, verifies backup, receives and sends ETH on Anvil', async ({ page }) => {
@@ -77,7 +96,7 @@ test.describe('onboarding → receive → send', () => {
     await page.getByRole('link', { name: 'Create a new wallet' }).click();
 
     // Security explainer
-    await page.getByLabel(/cannot recover my recovery phrase/).check();
+    await page.getByLabel(/must keep my recovery phrase/).check();
     await page.getByRole('button', { name: 'Continue' }).click();
 
     // Password
@@ -100,7 +119,7 @@ test.describe('onboarding → receive → send', () => {
       const n = Number(/#(\d+)/.exec(legend)![1]);
       await page.locator('fieldset', { hasText: legend }).getByRole('button', { name: words[n - 1]!, exact: true }).click();
     }
-    await page.getByRole('button', { name: 'Confirm' }).click();
+    await page.getByRole('button', { name: 'Confirm', exact: true }).click();
     await expect(page.getByRole('heading', { name: 'Your wallet is ready' })).toBeVisible();
     await page.getByRole('button', { name: 'Open wallet' }).click();
     await expect(page).toHaveURL(/\/home/);
@@ -136,7 +155,7 @@ test.describe('onboarding → receive → send', () => {
     }
     await expect(page.getByText('0.1 ETH').first()).toBeVisible();
     const before = BigInt((await rpc('eth_getBalance', [RECIPIENT, 'latest'])) as string);
-    await page.getByRole('button', { name: 'Confirm' }).click();
+    await page.getByRole('button', { name: 'Confirm', exact: true }).click();
     await expect(page.getByRole('heading', { name: 'Transaction confirmed' })).toBeVisible({ timeout: 30_000 });
     const after = BigInt((await rpc('eth_getBalance', [RECIPIENT, 'latest'])) as string);
     expect(after - before).toBe(100_000_000_000_000_000n);
@@ -152,15 +171,14 @@ test.describe('onboarding → receive → send', () => {
 test.describe('import & unlock', () => {
   test('imports a phrase, discovers accounts, locks and unlocks', async ({ page }) => {
     await page.goto('/onboarding');
-    await page.getByRole('link', { name: 'I have a recovery phrase' }).click();
+    await openPhraseImport(page);
     await page.getByLabel('Word 1', { exact: true }).fill(ANVIL_MNEMONIC);
     await expect(page.getByLabel('Word 12')).toHaveValue('junk');
     await page.getByRole('button', { name: 'Continue' }).click();
     await page.getByLabel('New password', { exact: true }).fill(PASSWORD);
     await page.getByLabel('Confirm password').fill(PASSWORD);
     await page.getByRole('button', { name: 'Import wallet' }).click();
-    await expect(page.getByRole('heading', { name: 'Your wallet is ready' })).toBeVisible({ timeout: 30_000 });
-    await page.getByRole('button', { name: 'Open wallet' }).click();
+    await finishImport(page);
 
     await expect(page.getByRole('button', { name: /Account: Account 1/ })).toBeVisible();
     await page.getByRole('button', { name: /Account: Account 1/ }).click();
@@ -182,12 +200,13 @@ test.describe('import & unlock', () => {
   test('restores the phrase’s own accounts, adds HD accounts, and keeps them across reloads', async ({ page }) => {
     await restore(page, ANVIL_MNEMONIC);
     const header = page.locator('header');
-    // Restored wallet = the phrase's index-0 address, on Sepolia (never silently moved to Anvil).
-    await expect(header.getByText(short(ANVIL_ACCOUNT_0))).toBeVisible();
-    await expect(page.getByRole('button', { name: /^Network: Ethereum Sepolia/ })).toBeVisible();
+    // The same account may restore its saved network preference (ADR 0025).
+    // Adding/switching HD accounts must preserve whichever network was restored.
+    await expect(header.getByText(headerShort(ANVIL_ACCOUNT_0))).toBeVisible();
+    const restoredNetwork = await page.getByRole('button', { name: /^Network: / }).getAttribute('aria-label');
 
-    // Discovery restores every index of the phrase that has history on Sepolia. This is the public
-    // Anvil phrase, used by many people on Sepolia, so the set varies between runs: read what was
+    // Discovery restores indices with history on the restored network. This public
+    // Anvil phrase can have several funded indices: read what was
     // restored instead of assuming only index 0.
     const restored = await page.evaluate(() =>
       (JSON.parse(localStorage.getItem('qd-meta')!).state.accounts as { index: number }[]).map((a) => a.index),
@@ -202,7 +221,7 @@ test.describe('import & unlock', () => {
     await expect(page.getByText(`Account ${next + 1} created`)).toBeVisible();
     await page.keyboard.press('Escape');
     await expect(page.getByRole('button', { name: new RegExp(`Account: Account ${next + 1}\\.`) })).toBeVisible();
-    await expect(header.getByText(short(nextAddress))).toBeVisible();
+    await expect(header.getByText(headerShort(nextAddress))).toBeVisible();
     await page.getByRole('button', { name: new RegExp(`Account: Account ${next + 1}\\.`) }).click();
     const accounts = page.getByRole('dialog', { name: 'Accounts' });
     await expect(accounts.getByRole('listitem')).toHaveCount(restored.length + 1);
@@ -212,6 +231,7 @@ test.describe('import & unlock', () => {
     await expect(page.getByRole('button', { name: /Account: Account 1\./ })).toBeVisible();
     await page.getByRole('button', { name: 'Wallet menu' }).click();
     await page.getByRole('menuitem', { name: 'Account details' }).click();
+    await page.getByText('Technical account details', { exact: true }).click();
     await expect(page.getByText("m/44'/60'/0'/0/0")).toBeVisible();
     await page.keyboard.press('Escape');
 
@@ -221,11 +241,13 @@ test.describe('import & unlock', () => {
     await page.getByRole('button', { name: /Account: Account 1\./ }).click();
     await expect(page.getByRole('dialog', { name: 'Accounts' }).getByRole('listitem')).toHaveCount(restored.length + 1);
     await expect(page.getByRole('dialog', { name: 'Accounts' }).getByText(short(nextAddress))).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(page.getByRole('button', { name: restoredNetwork!, exact: true })).toBeVisible();
   });
 
   test('replaces stored account metadata that does not match the vault', async ({ page }) => {
     await restore(page, ANVIL_MNEMONIC);
-    await expect(page.locator('header').getByText(short(ANVIL_ACCOUNT_0))).toBeVisible();
+    await expect(page.locator('header').getByText(headerShort(ANVIL_ACCOUNT_0))).toBeVisible();
     // Background sync caches each account's Bitcoin addresses (mainnet + Testnet4) in the same
     // persisted metadata; each write saves the in-memory account list too. Let it finish so it
     // cannot overwrite the corruption below.
@@ -239,7 +261,11 @@ test.describe('import & unlock', () => {
         { timeout: 60_000 },
       )
       .toBe(true);
-    // Corrupt the non-secret metadata: claim account 0 is some other address.
+    // Corrupt the non-secret metadata while the wallet is locked, so no background
+    // sync (which saves the in-memory account list) can write over it: claim
+    // account 0 is some other address.
+    await page.reload();
+    await expect(page.getByRole('heading', { name: 'Welcome back' })).toBeVisible({ timeout: 30_000 });
     await page.evaluate(() => {
       const raw = JSON.parse(localStorage.getItem('qd-meta')!);
       raw.state.accounts[0].address = '0x000000000000000000000000000000000000dEaD';
@@ -248,7 +274,7 @@ test.describe('import & unlock', () => {
     await page.reload();
     await unlock(page);
     await expect(page.getByText('Accounts reloaded from your wallet')).toBeVisible();
-    await expect(page.locator('header').getByText(short(ANVIL_ACCOUNT_0))).toBeVisible();
+    await expect(page.locator('header').getByText(headerShort(ANVIL_ACCOUNT_0))).toBeVisible();
   });
 
   test('accepts 15-word phrases', async ({ page }) => {
@@ -280,7 +306,8 @@ test.describe('full stack through wallet-api', () => {
     await page.getByLabel('New password', { exact: true }).fill(PASSWORD);
     await page.getByLabel('Confirm password').fill(PASSWORD);
     await page.getByRole('button', { name: 'Import wallet' }).click();
-    await page.getByRole('button', { name: 'Open wallet' }).click({ timeout: 30_000 });
+    // ADR 0025: a phrase that already has an account ends on "Your account is back".
+    await page.getByRole('button', { name: /^(Open wallet|Continue)$/ }).click({ timeout: 30_000 });
     await selectAnvil(page);
 
     // Balance comes through the authenticated proxy (no custom RPC configured) and is valued in USD.
@@ -293,7 +320,7 @@ test.describe('full stack through wallet-api', () => {
     await page.getByRole('button', { name: 'Continue' }).click();
     await page.getByLabel('Amount in ETH').fill('0.05');
     await page.getByRole('button', { name: 'Continue' }).click();
-    await page.getByRole('button', { name: 'Confirm' }).click();
+    await page.getByRole('button', { name: 'Confirm', exact: true }).click();
     await expect(page.getByRole('heading', { name: 'Transaction confirmed' })).toBeVisible({ timeout: 30_000 });
 
     // Device + security events are served by the backend.
@@ -302,7 +329,9 @@ test.describe('full stack through wallet-api', () => {
     await page.getByRole('menuitem', { name: 'Security & privacy' }).click();
     // Exact: the page also carries the subtitle "Unlocks Chamelo on this device."
     await expect(page.getByText('This device', { exact: true })).toBeVisible({ timeout: 15_000 });
-    await expect(page.getByText('New device registered')).toBeVisible();
+    // ADR 0025: on a phrase that already has an account (earlier tests imported it),
+    // this device joins that account, which records "Account recovered" instead.
+    await expect(page.getByText(/^(New device registered|Account recovered on a new device)$/).first()).toBeVisible();
   });
 });
 

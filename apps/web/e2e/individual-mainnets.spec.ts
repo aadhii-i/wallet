@@ -13,10 +13,7 @@ async function importWallet(page: Page) {
   await page.getByLabel('New password', { exact: true }).fill('Correct-Horse-42');
   await page.getByLabel('Confirm password').fill('Correct-Horse-42');
   await page.getByRole('button', { name: 'Import wallet' }).click();
-  await expect(page.getByRole('heading', { name: 'Your wallet is ready' })).toBeVisible({
-    timeout: 60000,
-  });
-  await page.getByRole('button', { name: 'Open wallet' }).click();
+  await page.getByRole('button', { name: /^(Open wallet|Continue)$/ }).click({ timeout: 60000 });
 }
 async function select(page: Page, name: RegExp) {
   await page.getByRole('button', { name: /^Network: .*Change network$/ }).click();

@@ -7,7 +7,7 @@ receive/send readiness checks, live-fee enforcement and accurate confirmation
 tracking. We preserve the existing receive/change derivation, vault, shared
 wallet and Threshold Raccoon design. Shared Bitcoin remains limited to Testnet4.
 
-The [design decision](../adr/0025-bitcoin-network-readiness.md) explains the
+The [design decision](../adr/0026-bitcoin-network-readiness.md) explains the
 security boundaries. This is a local implementation milestone, not a production
 security certification or evidence of a public-chain transfer.
 

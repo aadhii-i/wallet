@@ -91,7 +91,7 @@ export function RemoveWalletSheet({
               <p key={reason}>{reason}</p>
             ))}
             <p>
-              An encrypted share backup alone does not replace a lost registered device identity.
+              Verify that account recovery restores your shared membership and signing backups on a replacement device before removing this device.
             </p>
           </div>
         ) : (

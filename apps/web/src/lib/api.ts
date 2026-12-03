@@ -1,6 +1,8 @@
 'use client';
-import { ApiClient, generateDeviceKeyPair, webCryptoDeviceKey, type DeviceKey } from '@qd/rpc';
+import { ApiClient, ApiError, generateDeviceKeyPair, webCryptoDeviceKey, type DeviceKey } from '@qd/rpc';
+import type { Session } from '@qd/shared-types';
 import { openKv } from './idb';
+import { vault } from './vault-client';
 
 export const API_URL = process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:8080';
 
@@ -30,9 +32,56 @@ export function getApi(): Promise<ApiClient> {
         expectedOrigin: window.location.origin,
         deviceLabel: browserLabel(),
         freshDevice: fresh,
+        resolveAccount,
       }),
   );
   return clientPromise;
+}
+
+/**
+ * ADR 0025: this browser's device key has no account. The account belongs to
+ * the recovery phrase, so recover the account of the unlocked phrase (the
+ * device joins it; other devices stay signed in here, the Recover screen
+ * offers signing them out), and register a NEW account only when no account
+ * uses this phrase. A locked or missing vault cannot decide: NEEDS_ACCOUNT.
+ */
+async function resolveAccount(client: ApiClient): Promise<Session> {
+  let recoveryPublicKey: string;
+  try {
+    ({ spki: recoveryPublicKey } = await vault.call('recoveryPublicKey'));
+  } catch {
+    throw new ApiError(401, 'NEEDS_ACCOUNT');
+  }
+  try {
+    const { session } = await client.recoverAccount({
+      recoveryPublicKey,
+      signRecovery: async (challenge) => (await vault.call('signRecoverChallenge', challenge)).signature,
+      revokeOtherDevices: false,
+    });
+    return session;
+  } catch (e) {
+    if (e instanceof ApiError && e.status === 404 && e.code === 'NO_ACCOUNT_FOR_PHRASE') return client.registerAccount();
+    throw e;
+  }
+}
+
+/**
+ * Makes sure the account can be recovered with this wallet's phrase. Returns
+ * 'other-account' when the phrase already belongs to ANOTHER account (this
+ * browser was registered separately before ADR 0025): the UI then offers to
+ * switch to that account.
+ */
+export async function ensureRecoveryEnrolled(): Promise<'enrolled' | 'other-account'> {
+  const api = await getApi();
+  const status = await api.recoveryStatus();
+  if (status.seed.enrolled) return 'enrolled';
+  try {
+    await api.enrolRecoveryKey((p) => vault.call('signRecoveryEnrol', p));
+    return 'enrolled';
+  } catch (e) {
+    if (e instanceof ApiError && e.code === 'RECOVERY_KEY_IN_USE') return 'other-account';
+    throw e;
+  }
 }
 
 /**

@@ -97,7 +97,7 @@ Each participant's device keeps a backup **file** of its own share. Implementati
 - **Threshold.** One stolen file plus its password yields one share, not T.
 - **Limits.**
   - A file is valid only until the key is regenerated; after a rekey, back up again.
-  - Participants are bound to the browser's device key (`qd-device`), and the server treats a new device key as a new user. Restore therefore works only where this participant's device key still exists, i.e. when the share store alone was lost. "Remove wallet" and "Restore with recovery phrase" also delete the device key (`forgetDevice`), and a new device has a new one. For those cases the participant must first be **re-linked to the new device key**, which does not exist yet; until then the file is kept safe but cannot be restored there.
+  - Participants are bound to the browser's device key (`qd-device`). Since ADR 0025 a new device no longer means a new user: recovering with the recovery phrase (or username + password) adds the device to the **same** account, and `POST /v1/shared-wallets/relink`, signed by the phrase-derived recovery key, moves every seat to it. The share then comes back from its phrase-encrypted escrow, or from this file. Earlier device keys stay in the member's key history, so artefacts signed with them still verify.
 
 
 ## 6. Manual test (5 browsers)

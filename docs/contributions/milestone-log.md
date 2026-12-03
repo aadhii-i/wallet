@@ -250,7 +250,7 @@ pending. Native Bitcoin signatures are not post-quantum secure.
 journey before considering real-fund use.
 
 **References:** [Change record](../changes/2026-11-27-bitcoin-readiness.md),
-[design decision](../adr/0025-bitcoin-network-readiness.md).
+[design decision](../adr/0026-bitcoin-network-readiness.md).
 
 ## 30 November 2026 - Integration of Adhil's share backup and testnet beta work
 
@@ -430,6 +430,20 @@ the separate scene placement.
 chameleon model or live transaction evidence is added by this correction.
 
 **Next:** Gather feedback on the corrected composition and motion in real use.
+
+### 2026-12-03 — Recovery and Chamelo integration candidate
+
+**Problem:** Adhil's account recovery and our multi-chain/Chamelo work had developed on separate histories, including a migration-number collision.
+
+**Delivered:** An isolated integration branch combining both histories, preserved recovery/login flows and presentation, distinct recovery/address migrations, and a fail-closed check for the incompatible older database layout.
+
+**Contribution boundary:** Adhil's recovery/signing work and our native-chain/UI contributions retain their existing attribution. The merge resolves compatibility; it does not replace the approved custody design.
+
+**Validation:** See the [integration record](../changes/2026-12-03-recovery-chamelo-integration.md) for completed suites and their exact scope. Local/simulated chain evidence is distinguished from public testnet evidence.
+
+**Limitations:** Independent security review, deployment migration rehearsal and funded acceptance remain release gates. Main is unchanged during this verification.
+
+**Next:** Review this integration candidate and its evidence before authorizing a main merge.
 
 ## Entry format for subsequent milestones
 

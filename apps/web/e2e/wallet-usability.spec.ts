@@ -1,4 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
+import { generateMnemonic } from '@qd/wallet-core';
 
 test.skip(process.env.QD_UI_E2E !== '1', 'Use the isolated usability configuration');
 // Published test phrase only. RPC responses are simulated; submission is blocked.
@@ -37,7 +38,7 @@ async function openWallet(page: Page) {
   });
   await page.route('https://**/*', (route) => route.abort());
   await page.goto('/onboarding/import');
-  await page.getByLabel('Word 1', { exact: true }).fill(phrase);
+  await page.getByLabel('Word 1', { exact: true }).fill(generateMnemonic());
   await page.getByRole('button', { name: 'Continue', exact: true }).click();
   await page.getByLabel('New password', { exact: true }).fill(password);
   await page.getByLabel('Confirm password').fill(password);
@@ -128,7 +129,7 @@ test('shared setup explains outgoing approvals and prevents unsafe removal', asy
     page.getByText('Keep this device for signing and recovery', { exact: true }),
   ).toBeVisible();
   await expect(page.getByRole('button', { name: 'Remove wallet', exact: true })).toBeDisabled();
-  await expect(page.getByText(/A recovery phrase alone cannot restore/)).toBeVisible();
+  await expect(page.getByText(/this removal check has not verified/)).toBeVisible();
   await page.screenshot({ path: info.outputPath('shared-removal-guard.png') });
   await page.getByRole('button', { name: 'Close', exact: true }).click();
   await page

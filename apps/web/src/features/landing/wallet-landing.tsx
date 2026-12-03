@@ -313,6 +313,12 @@ export function WalletLanding({ preview = false }: { preview?: boolean }) {
                     <ArrowRight size={19} />
                   </Link>
                   {!preview && (
+                    <Link href="/onboarding/login" className={styles.importLink}>
+                      Log in with password
+                      <ArrowUpRight size={16} />
+                    </Link>
+                  )}
+                  {!preview && (
                     <Link
                       href="/onboarding/import"
                       className={styles.importLink}
@@ -469,9 +475,9 @@ export function WalletLanding({ preview = false }: { preview?: boolean }) {
                   </summary>
                   <p>
                     Keep your individual recovery phrase offline and private.
-                    Shared wallets also need signing-share backups and device
-                    recovery. A recovery phrase alone does not restore shared
-                    signing.
+                    Shared signing also needs encrypted signing-share and policy
+                    backups, from the recovery service or your separate backup
+                    files. Keep those backups current before changing devices.
                   </p>
                 </details>
                 <details>

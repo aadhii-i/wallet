@@ -4,6 +4,7 @@ import { useRouter } from 'next/navigation';
 import { AnimatePresence, motion } from 'motion/react';
 import { VALID_WORD_COUNTS, checkPasswordStrength, isBip39Word, makeAccountMeta, suggestWords, validateMnemonic } from '@qd/wallet-core';
 import { discoverRestoredAccounts } from '@/lib/accounts';
+import { finishRecovery } from '@/lib/finish-recovery';
 import { useVaultGate } from '@/lib/gate';
 import { useMeta, useSession, toast } from '@/lib/store';
 import { reportEvent } from '@/lib/sync';
@@ -53,6 +54,7 @@ export default function ImportWallet() {
   };
 
   const doImport = async () => {
+    const password = pw;
     setBusy('Encrypting your wallet…');
     let address: string;
     try {
@@ -81,8 +83,16 @@ export default function ImportWallet() {
       toast.info('Couldn’t check for other accounts', 'Account 1 is restored. Use Add account to restore more from the same phrase.');
     }
     useSession.getState().set({ status: 'unlocked', backedUp: true });
+    // ADR 0025: this phrase may already have an account; join it and restore
+    // its shared wallets, shares and policies on this device.
+    setBusy('Restoring your account…');
+    try {
+      await finishRecovery(password);
+    } catch {
+      toast.info('Account not restored yet', 'It is restored the next time you are online.');
+    }
     void reportEvent('wallet_imported');
-    router.replace('/onboarding/done');
+    router.replace('/onboarding/recovered');
   };
 
   const errorText =
@@ -99,7 +109,7 @@ export default function ImportWallet() {
       <AnimatePresence mode="wait" custom={1} initial={false}>
         {step === 1 ? (
           <motion.div key="1" custom={1} variants={stepVariants} initial="enter" animate="center" exit="exit" transition={t.base} className="flex flex-1 flex-col">
-            <h1 className="text-2xl font-bold">Import with recovery phrase</h1>
+            <h1 className="text-2xl font-bold">Restore with recovery phrase</h1>
             <p className="mb-4 mt-1 text-muted">Enter your phrase. It is checked on this device and never sent anywhere.</p>
             <div className="mb-4 inline-flex items-center self-start rounded-full bg-sunken p-1 text-sm" role="radiogroup" aria-label="Number of words">
               <span className="px-2 text-muted" aria-hidden>

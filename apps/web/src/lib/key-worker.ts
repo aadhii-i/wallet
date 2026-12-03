@@ -37,6 +37,24 @@ import {
   validateMnemonic,
   type EncryptedVault,
   type VaultContents,
+  decryptShareEscrow,
+  decryptPolicyEscrow,
+  encryptPolicyEscrow,
+  parsePolicyEscrow,
+  deriveRecoveryKey,
+  derivePolicyEscrowKey,
+  deriveShareEscrowKey,
+  enrolMessage,
+  encryptShareEscrow,
+  isExpectedRecoverMessage,
+  mnemonicToSeedBytes,
+  parseShareEscrow,
+  seatRelinkMessage,
+  signRecovery,
+  isRecoveryPasswordStrong,
+  openRecoveryBundle,
+  sealRecoveryBundle,
+  type RecoveryKey,
 } from '@qd/wallet-core';
 import { BitcoinSigner, extractSignedTx, psbtOutpoints } from '@qd/bitcoin';
 import { Transaction, PrivateKey } from '@hashgraph/sdk';
@@ -104,6 +122,20 @@ let btcSigner: BitcoinSigner | null = null;
 let backedUp = false;
 /** Kept only between creation and completed backup verification. */
 let pendingBackupPhrase: string | null = null;
+/**
+ * Phrase-derived recovery material (ADR 0025), derived at unlock because the
+ * keyring wipes the seed; wiped on lock like the keyring.
+ */
+let recovery: { key: RecoveryKey; shareEscrowKey: Uint8Array; policyEscrowKey: Uint8Array } | null = null;
+/** In-progress OPAQUE runs (ADR 0025 path B). Short-lived; cleared on use and on lock. */
+let pwEnrol: { state: string; password: string; mnemonic: string } | null = null;
+let pwLogin: { state: string; password: string; exportKey?: Uint8Array } | null = null;
+const PW_KSF = 'memory-constrained' as const;
+async function opaqueClient() {
+  const m = await import('@serenity-kit/opaque');
+  await m.ready;
+  return m.client;
+}
 let autoLockMs = 15 * 60_000;
 let autoLockTimer: ReturnType<typeof setTimeout> | undefined;
 
@@ -141,6 +173,12 @@ async function unlockSharesIfPresent(password: string): Promise<void> {
 async function adopt(contents: VaultContents): Promise<string> {
   lock();
   keyring = await HDKeyring.fromMnemonic(contents.mnemonic);
+  const seed = await mnemonicToSeedBytes(contents.mnemonic);
+  try {
+    recovery = { key: deriveRecoveryKey(seed), shareEscrowKey: deriveShareEscrowKey(seed), policyEscrowKey: derivePolicyEscrowKey(seed) };
+  } finally {
+    wipe(seed);
+  }
   confirmations = new ConfirmationRegistry();
   hdSigner = new HDSigner(keyring, confirmations);
   btcSigner = new BitcoinSigner(keyring, confirmations);
@@ -153,6 +191,9 @@ async function adopt(contents: VaultContents): Promise<string> {
 function lock(): void {
   hederaWorker.lock();
   keyring?.lock();
+  if (recovery) wipe(recovery.key.secret, recovery.shareEscrowKey, recovery.policyEscrowKey);
+  recovery = null;
+  pwEnrol = null;
   confirmations?.revokeAll();
   shareStore.lock();
   signingParties.clear(); // in-flight parties hold decoded share material
@@ -173,6 +214,12 @@ function touch(): void {
       post({ event: 'locked' });
     }, autoLockMs);
   }
+}
+
+function requireRecovery(): NonNullable<typeof recovery> {
+  requireUnlocked();
+  if (!recovery) throw new OpError('LOCKED', 'Wallet is locked');
+  return recovery;
 }
 
 function requireShareStore(): void {
@@ -710,6 +757,202 @@ const handlers: { [K in VaultOp]: (args: VaultOps[K]['req']) => Promise<VaultOps
     const parsed = parseShareBackup(file);
     assertBackupIsFor(parsed, expected);
     const { context, share } = await decryptShareBackup(parsed, backupPassword);
+    try {
+      await shareStore.putShare({ ...context, storedAt: new Date().toISOString() }, share);
+    } finally {
+      wipe(share);
+    }
+    return { fingerprint: context.fingerprint, partyIndex: context.partyIndex };
+  },
+
+  // ---- account and shared-wallet recovery (ADR 0025) ----
+
+  async recoveryPublicKey() {
+    const r = requireRecovery();
+    touch();
+    return { spki: toBase64Url(r.key.spki) };
+  },
+
+  async signRecoverChallenge({ message, origin, challengeId, nonce, deviceSpki }) {
+    const r = requireRecovery();
+    touch();
+    if (origin !== self.location.origin) throw new OpError('BAD_CHALLENGE', 'Recovery challenge is for another site');
+    const expected = { origin, challengeId, nonce, deviceSpki: fromBase64Url(deviceSpki), recoverySpki: r.key.spki };
+    if (!isExpectedRecoverMessage(message, expected)) throw new OpError('BAD_CHALLENGE', 'Unexpected recovery challenge');
+    return { signature: toBase64Url(signRecovery(r.key.secret, message)) };
+  },
+
+  async signRecoveryEnrol({ origin, userId, deviceId, issuedAt }) {
+    const r = requireRecovery();
+    touch();
+    if (origin !== self.location.origin) throw new OpError('BAD_CHALLENGE', 'Enrolment is for another site');
+    const uuid = /^[0-9a-f-]{36}$/;
+    if (!uuid.test(userId) || !uuid.test(deviceId) || !Number.isInteger(issuedAt)) throw new OpError('BAD_REQUEST', 'Invalid enrolment');
+    const message = enrolMessage(origin, userId, deviceId, r.key.spki, issuedAt);
+    return { recoveryPublicKey: toBase64Url(r.key.spki), signature: toBase64Url(signRecovery(r.key.secret, message)) };
+  },
+
+  async qdShareEscrow({ walletId }) {
+    const r = requireRecovery();
+    requireShareStore();
+    touch();
+    const info = await shareStore.shareInfo(walletId);
+    if (!info) throw new OpError('NO_SHARE', 'No key share for this wallet on this device');
+    const share = await shareStore.shareBytes(walletId);
+    try {
+      const { storedAt: _storedAt, ...context } = info;
+      const escrow = encryptShareEscrow(context, share, r.shareEscrowKey);
+      return { escrow: JSON.stringify(escrow), keygenId: context.keygenId, partyIndex: context.partyIndex };
+    } finally {
+      wipe(share);
+    }
+  },
+
+  async nativePolicyEscrow(req) {
+    const r = requireRecovery();
+    requireShareStore();
+    touch();
+    const { policyId, plain } =
+      req.chain === 'bitcoin' ? await bitcoinWorker.escrow.exportPlain(req.policy) : await hederaWorker.escrow.exportPlain(req.policy);
+    try {
+      return { policyId, escrow: JSON.stringify(encryptPolicyEscrow(req.chain, policyId, plain, r.policyEscrowKey)) };
+    } finally {
+      wipe(plain);
+    }
+  },
+
+  async nativePolicyEscrows() {
+    const r = requireRecovery();
+    requireShareStore();
+    touch();
+    const out: { chain: 'bitcoin' | 'hedera'; policyId: string; walletId: string; escrow: string }[] = [];
+    const each = async (chain: 'bitcoin' | 'hedera', walletId: string, plainOf: () => Promise<{ policyId: string; plain: Uint8Array }>) => {
+      const { policyId, plain } = await plainOf();
+      try {
+        out.push({ chain, policyId, walletId, escrow: JSON.stringify(encryptPolicyEscrow(chain, policyId, plain, r.policyEscrowKey)) });
+      } finally {
+        wipe(plain);
+      }
+    };
+    for (const policy of await bitcoinWorker.escrow.listPolicies()) {
+      try {
+        await each('bitcoin', policy.context.walletId, () => bitcoinWorker.escrow.exportPlain(policy));
+      } catch {
+        // A policy without a local share (e.g. archived) has nothing to escrow.
+      }
+    }
+    for (const policy of await hederaWorker.escrow.listPolicies()) {
+      try {
+        await each('hedera', policy.context.walletId, () => hederaWorker.escrow.exportPlain(policy));
+      } catch {
+        // As above.
+      }
+    }
+    return out;
+  },
+
+  async signSeatRelink({ origin, userId, deviceId, deviceSpki, issuedAt }) {
+    const r = requireRecovery();
+    touch();
+    if (origin !== self.location.origin) throw new OpError('BAD_CHALLENGE', 'Re-link is for another site');
+    const uuid = /^[0-9a-f-]{36}$/;
+    if (!uuid.test(userId) || !uuid.test(deviceId) || !Number.isInteger(issuedAt)) throw new OpError('BAD_REQUEST', 'Invalid re-link');
+    return { signature: toBase64Url(signRecovery(r.key.secret, seatRelinkMessage(origin, userId, deviceId, fromBase64Url(deviceSpki), issuedAt))) };
+  },
+
+  async pwEnrolStart({ password }) {
+    requireUnlocked();
+    touch();
+    const contents = await verifyAgainstVault(password);
+    if (!isRecoveryPasswordStrong(password)) {
+      throw new OpError('WEAK_RECOVERY_PASSWORD', 'For password login, use at least 12 characters mixing letters, numbers and symbols');
+    }
+    const c = await opaqueClient();
+    const { clientRegistrationState, registrationRequest } = c.startRegistration({ password });
+    pwEnrol = { state: clientRegistrationState, password, mnemonic: contents.mnemonic };
+    return { registrationRequest };
+  },
+
+  async pwEnrolFinish({ username, serverIdentity, registrationResponse }) {
+    requireUnlocked();
+    touch();
+    const run = pwEnrol;
+    pwEnrol = null;
+    if (!run) throw new OpError('BAD_REQUEST', 'Start password registration first');
+    const c = await opaqueClient();
+    const { registrationRecord, exportKey } = c.finishRegistration({
+      password: run.password, registrationResponse, clientRegistrationState: run.state,
+      identifiers: { client: username, server: serverIdentity }, keyStretching: PW_KSF,
+    });
+    const key = fromBase64Url(exportKey);
+    try {
+      return { registrationRecord, bundle: sealRecoveryBundle(run.mnemonic, username, key) };
+    } finally {
+      wipe(key);
+    }
+  },
+
+  async pwLoginStart({ password }) {
+    const c = await opaqueClient();
+    const { clientLoginState, startLoginRequest } = c.startLogin({ password });
+    pwLogin = { state: clientLoginState, password };
+    return { startLoginRequest };
+  },
+
+  async pwLoginFinish({ username, serverIdentity, loginResponse }) {
+    const run = pwLogin;
+    if (!run) throw new OpError('BAD_REQUEST', 'Start the login first');
+    const c = await opaqueClient();
+    const done = c.finishLogin({
+      clientLoginState: run.state, loginResponse, password: run.password,
+      identifiers: { client: username, server: serverIdentity }, keyStretching: PW_KSF,
+    });
+    if (!done) {
+      pwLogin = null;
+      throw new OpError('WRONG_PASSWORD', 'Wrong username or password');
+    }
+    run.exportKey = fromBase64Url(done.exportKey);
+    return { finishLoginRequest: done.finishLoginRequest };
+  },
+
+  async pwRestore({ username, bundle }) {
+    const run = pwLogin;
+    pwLogin = null;
+    if (!run?.exportKey) throw new OpError('BAD_REQUEST', 'Log in first');
+    let mnemonic: string;
+    try {
+      mnemonic = openRecoveryBundle(bundle, username, run.exportKey);
+    } catch {
+      throw new OpError('BUNDLE_INVALID', 'The recovery data could not be opened');
+    } finally {
+      wipe(run.exportKey);
+    }
+    return handlers.import({ mnemonic, password: run.password });
+  },
+
+  async restoreNativePolicyEscrow({ escrow }) {
+    const r = requireRecovery();
+    requireShareStore();
+    touch();
+    const parsed = parsePolicyEscrow(escrow);
+    const plain = decryptPolicyEscrow(parsed, r.policyEscrowKey);
+    // importPlain validates the policy against this phrase's keys and wipes plain.
+    if (parsed.chain === 'bitcoin') await bitcoinWorker.escrow.importPlain(parsed.policyId, plain);
+    else await hederaWorker.escrow.importPlain(parsed.policyId, plain);
+    return { chain: parsed.chain, policyId: parsed.policyId };
+  },
+
+  async qdRestoreShareEscrow({ escrow, expected }) {
+    const r = requireRecovery();
+    requireShareStore();
+    touch();
+    const parsed = parseShareEscrow(escrow);
+    const c = parsed.context;
+    if (c.walletId !== expected.walletId || c.keygenId !== expected.keygenId || c.fingerprint !== expected.fingerprint ||
+      c.participantId !== expected.participantId || c.partyIndex !== expected.partyIndex) {
+      throw new ShareProvisioningError('BACKUP_WRONG_KEY', 'This escrow is not for the wallet\'s current key and this participant');
+    }
+    const { context, share } = decryptShareEscrow(parsed, r.shareEscrowKey);
     try {
       await shareStore.putShare({ ...context, storedAt: new Date().toISOString() }, share);
     } finally {

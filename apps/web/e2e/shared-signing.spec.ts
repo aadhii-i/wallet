@@ -17,6 +17,8 @@ import { Transaction, TEST_NETWORK } from '../../../packages/bitcoin/test/fixtur
 const PASSWORD = 'Correct-Horse-42';
 const RECIPIENT = '0x3C44CdDdB6a900fa2b585dd299e03d12FA4293BC';
 const WALLET_NAME = 'Acceptance vault';
+// Synthetic, unfunded phrases stay in this fixture process and are never logged.
+const fixturePhrases = new WeakMap<Page, string>();
 const ANVIL = process.env.QD_E2E_ANVIL_URL ?? 'http://127.0.0.1:8547';
 
 async function anvil<T>(method: string, params: unknown[]): Promise<T> {
@@ -30,7 +32,7 @@ const balance = async (addr: string) => BigInt(await anvil<string>('eth_getBalan
 async function createLocalWallet(page: Page) {
   await page.goto('/');
   await page.getByRole('link', { name: 'Create a new wallet' }).click();
-  await page.getByLabel(/cannot recover my recovery phrase/).check();
+  await page.getByLabel(/must keep my recovery phrase/).check();
   await page.getByRole('button', { name: 'Continue' }).click();
   await page.getByLabel('New password', { exact: true }).fill(PASSWORD);
   await page.getByLabel('Confirm password').fill(PASSWORD);
@@ -39,6 +41,7 @@ async function createLocalWallet(page: Page) {
   await page.getByRole('button', { name: /Tap to reveal/ }).click();
   const words = (await page.locator('ol li span.font-mono').allTextContents()).map((w) => w.trim());
   expect(words).toHaveLength(12);
+  fixturePhrases.set(page, words.join(' '));
   if(process.env.QD_HEDERA_SHARED_ONLY==='1')await setHederaPayer(page,words);
   await page.getByRole('button', { name: 'I wrote it down' }).click();
   await expect(page.getByRole('heading', { name: 'Confirm your recovery phrase' })).toBeVisible();
@@ -47,7 +50,7 @@ async function createLocalWallet(page: Page) {
     const n = Number(/#(\d+)/.exec(legend)![1]);
     await page.locator('fieldset', { hasText: legend }).getByRole('button', { name: words[n - 1]!, exact: true }).click();
   }
-  await page.getByRole('button', { name: 'Confirm' }).click();
+  await page.getByRole('button', { name: 'Confirm', exact: true }).click();
   await expect(page.getByRole('heading', { name: 'Your wallet is ready' })).toBeVisible();
   await page.getByRole('button', { name: 'Open wallet' }).click();
   await expect(page).toHaveURL(/\/home/);
@@ -76,9 +79,9 @@ const signingScenario = process.env.QD_HEDERA_SHARED_ONLY === '1'
     ? 'acceptance: three devices sign shared Bitcoin with Threshold Raccoon approval and a native quorum'
     : 'acceptance: ADHIL and NENA sign 0.02 ETH with a 2-of-3 Threshold Raccoon key; executed and confirmed on Anvil';
 
-test(signingScenario, async ({ browser }) => {
+test(signingScenario + (process.env.QD_RECOVER_SIGNER === '1' ? ' after signer recovery on a new device' : ''), async ({ browser }) => {
   // --- wallet with three independent participants ---
-  const adhil = await newParticipant(browser);
+  let adhil = await newParticipant(browser);
   const create = adhil.getByRole('form', { name: 'Create shared wallet' });
   await create.getByLabel('Wallet name').fill(WALLET_NAME);
   await create.getByLabel('Your display name').fill('ADHIL');
@@ -121,6 +124,34 @@ test(signingScenario, async ({ browser }) => {
     await keyCard(page).getByRole('button', { name: 'Receive my share' }).click();
   }
   for (const page of all) await expect(keyCard(page).getByText('Status: Key initialized')).toBeVisible();
+
+  if (process.env.QD_RECOVER_SIGNER === '1') {
+    // Wait for the encrypted backup before discarding the original fixture device.
+    await expect.poll(async () => adhil.evaluate(async (api) => {
+      const response = await fetch(api + '/v1/recovery/share-escrows', { credentials: 'include', headers: { 'X-QD-Client': 'web' } });
+      if (!response.ok) return 0;
+      return ((await response.json()) as { escrows: unknown[] }).escrows.length;
+    }, `http://localhost:${process.env.QD_E2E_API_PORT ?? '8080'}`), { timeout: 30_000 }).toBe(1);
+    const phrase = fixturePhrases.get(adhil)!;
+    await adhil.context().close();
+    adhil = await (await browser.newContext()).newPage();
+    adhil.on('pageerror', error => pageErrors.push(error.message));
+    await adhil.goto('/onboarding/import');
+    await adhil.getByLabel('Word 1', { exact: true }).fill(phrase);
+    await adhil.getByRole('button', { name: 'Continue', exact: true }).click();
+    await adhil.getByLabel('New password', { exact: true }).fill(PASSWORD);
+    await adhil.getByLabel('Confirm password').fill(PASSWORD);
+    await adhil.getByRole('button', { name: 'Import wallet' }).click();
+    await expect(adhil.getByText('Restored 1 shared-wallet key share', { exact: true })).toBeVisible({ timeout: 90_000 });
+    await expect(adhil.getByText('Some items need attention', { exact: true })).toHaveCount(0);
+    await adhil.getByRole('button', { name: 'Continue', exact: true }).click();
+    await expect(adhil).toHaveURL(/\/home/);
+    await adhil.getByRole('navigation', { name: 'Wallet type' }).getByRole('link', { name: 'Shared Wallet', exact: true }).filter({ visible: true }).first().click();
+    await expect(adhil.getByRole('heading', { name: WALLET_NAME, exact: true })).toBeVisible();
+    await openSharedTask(adhil, 'sw-setup');
+    await expect(keyCard(adhil).getByText('This device holds share #1.', { exact: true })).toBeVisible();
+    all[0] = adhil;
+  }
 
   // --- shared account: its smart-account address is derived on each device ---
   await adhil.getByLabel('Account name').fill('Treasury');
@@ -239,7 +270,7 @@ test(signingScenario, async ({ browser }) => {
   await expect(sentEntry).toBeVisible({ timeout: 60_000 });
   await expect(sentEntry.getByLabel('Amount')).toHaveText('−0.01 ETH');
   await expect(history.getByRole('listitem', { name: `Sent ETH ${txHash}` })).toBeVisible();
-  await expect(history.getByRole('listitem', { name: new RegExp('^Received ETH 0x') }).first()).toBeVisible(); // the 1 ETH funding
+  await expect(history.getByRole('listitem', { name: new RegExp('^Received ETH 0x') }).first()).toBeVisible({ timeout: 60_000 }); // the 1 ETH funding
   await sentEntry.getByRole('button').first().click();
   const details = sentEntry.getByRole('region', { name: 'Transaction details' });
   await expect(details.getByLabel('Transaction hash', { exact: true })).toHaveText(p3Hash);

@@ -81,7 +81,18 @@ type Challenge struct {
 	ExpiresAt  time.Time
 	UsedAt     *time.Time
 	CreatedAt  time.Time
+	// Purpose is "auth" (login/register) or "recover" (ADR 0025). Empty means "auth".
+	Purpose string
+	// RecoveryPublicKey is the phrase-derived key (SPKI DER) a "recover"
+	// challenge is bound to, in addition to the new device key in PublicKey.
+	RecoveryPublicKey []byte
 }
+
+// ChallengePurposeAuth and ChallengePurposeRecover are Challenge.Purpose values.
+const (
+	ChallengePurposeAuth    = "auth"
+	ChallengePurposeRecover = "recover"
+)
 
 type SigningMode string
 

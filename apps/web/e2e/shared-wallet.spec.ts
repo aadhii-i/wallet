@@ -17,7 +17,7 @@ async function createLocalWallet(page: Page) {
   await expect(page.getByRole('heading', { name: 'A multi-chain wallet. Built to adapt.' })).toBeVisible();
   await page.getByRole('link', { name: 'Create a new wallet' }).click();
 
-  await page.getByLabel(/cannot recover my recovery phrase/).check();
+  await page.getByLabel(/must keep my recovery phrase/).check();
   await page.getByRole('button', { name: 'Continue' }).click();
 
   await page.getByLabel('New password', { exact: true }).fill(PASSWORD);
@@ -37,7 +37,7 @@ async function createLocalWallet(page: Page) {
     const n = Number(/#(\d+)/.exec(legend)![1]);
     await page.locator('fieldset', { hasText: legend }).getByRole('button', { name: words[n - 1]!, exact: true }).click();
   }
-  await page.getByRole('button', { name: 'Confirm' }).click();
+  await page.getByRole('button', { name: 'Confirm', exact: true }).click();
   await expect(page.getByRole('heading', { name: 'Your wallet is ready' })).toBeVisible();
   await page.getByRole('button', { name: 'Open wallet' }).click();
   await expect(page).toHaveURL(/\/home/);
@@ -194,7 +194,7 @@ test('five participants reach a 3-of-5 approval threshold, then provision a 3-of
   for (const page of all) await openSharedTask(page, 'sw-setup');
   // ===== Threshold Raccoon key generation (trusted dealer = P1's browser) =====
   for (const page of all) await expect(keyCard(page).getByText('Status: Not initialized')).toBeVisible();
-  await expect(keyCard(p2).getByText('Waiting for the owner to start key generation.')).toBeVisible();
+  await expect(keyCard(p2).getByText('Waiting for the owner to start security setup.')).toBeVisible();
   await expect(keyCard(p2).getByRole('button', { name: 'Start security setup' })).toHaveCount(0);
   await keyCard(p1).getByRole('button', { name: 'Start security setup' }).click();
 

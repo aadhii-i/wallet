@@ -33,7 +33,9 @@ var executionChains = map[int64]bool{
 func ExecutionChainAllowed(chainID int64) bool { return executionChains[chainID] }
 
 type Handlers struct {
-	svc      *Service
+	svc *Service
+	// origins is the web origin allow-list, for signed messages that name the origin (seat re-link).
+	origins  []string
 	relayer  *Relayer
 	index    HistoryIndex
 	networks func(chainID int64) (*HistoryNetwork, bool)
@@ -42,9 +44,16 @@ type Handlers struct {
 
 func NewHandlers(svc *Service) *Handlers { return &Handlers{svc: svc} }
 
+// WithOrigins sets the web origin allow-list used by the seat re-link endpoint.
+func (h *Handlers) WithOrigins(origins []string) *Handlers {
+	h.origins = origins
+	return h
+}
+
 // Routes mounts every endpoint; the caller wraps it in the auth middleware.
 func (h *Handlers) Routes(r chi.Router) {
 	r.Post("/v1/shared-wallets", h.createWallet)
+	r.Post("/v1/shared-wallets/relink", h.relinkSeats)
 	r.Get("/v1/shared-wallets", h.listWallets)
 	r.Get("/v1/shared-wallets/{walletId}", h.getWallet)
 	r.Get("/v1/shared-wallets/{walletId}/authorization-policy", h.getPolicy)
@@ -70,6 +79,12 @@ func ts(t time.Time) string { return t.UTC().Format(time.RFC3339) }
 
 func writeErr(w http.ResponseWriter, r *http.Request, err error) {
 	switch {
+	case errors.Is(err, ErrNoRecoveryKey):
+		httpx.Conflict(w, r, "NO_RECOVERY_KEY", "Enrol your recovery phrase before moving shared-wallet seats")
+	case errors.Is(err, ErrRelinkSignature):
+		httpx.Unauthorized(w, r, "INVALID_SIGNATURE", err.Error())
+	case errors.Is(err, ErrRelinkClock):
+		httpx.BadRequest(w, r, "CLOCK_SKEW", err.Error())
 	case errors.Is(err, ErrNotFound):
 		httpx.NotFound(w, r, "NOT_FOUND", "")
 	case errors.Is(err, ErrForbidden):
@@ -193,7 +208,11 @@ func memberJSON(m *store.SharedMember) map[string]any {
 func viewJSON(v *View) map[string]any {
 	members := make([]map[string]any, 0, len(v.Members))
 	for _, m := range v.Members {
-		members = append(members, memberJSON(m))
+		mj := memberJSON(m)
+		if at, ok := v.RelinkedAt[m.ID]; ok {
+			mj["deviceRelinkedAt"] = ts(at) // ADR 0025: this participant recovered on a new device
+		}
+		members = append(members, mj)
 	}
 	accounts := make([]map[string]any, 0, len(v.Accounts))
 	for _, a := range v.Accounts {
@@ -594,4 +613,36 @@ func (h *Handlers) castVote(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	httpx.WriteJSON(w, http.StatusOK, proposalJSON(v))
+}
+
+type relinkRequest struct {
+	IssuedAt  int64  `json:"issuedAt"`
+	Signature string `json:"signature"`
+}
+
+// relinkSeats moves the caller's shared-wallet seats to the caller's device,
+// authorised by the recovery-phrase key (ADR 0025). POST /v1/shared-wallets/relink.
+func (h *Handlers) relinkSeats(w http.ResponseWriter, r *http.Request) {
+	var req relinkRequest
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.IssuedAt == 0 || req.Signature == "" {
+		httpx.BadRequest(w, r, "INVALID_BODY", "issuedAt and signature are required")
+		return
+	}
+	origin := r.Header.Get("Origin")
+	if r.Header.Get("X-QD-Client") == "mobile" {
+		origin = auth.MobileOrigin
+	} else if origin == "" || !httpx.IsAllowedOrigin(h.origins, origin) {
+		httpx.BadRequest(w, r, "INVALID_ORIGIN", "Origin is missing or not allowed")
+		return
+	}
+	res, err := h.svc.RelinkSeats(r.Context(), auth.FromContext(r.Context()), origin, req.IssuedAt, req.Signature, "")
+	if err != nil {
+		writeErr(w, r, err)
+		return
+	}
+	wallets := make([]string, 0, len(res.Members))
+	for _, m := range res.Members {
+		wallets = append(wallets, m.WalletID.String())
+	}
+	httpx.WriteJSON(w, http.StatusOK, map[string]any{"relinkedWallets": wallets})
 }

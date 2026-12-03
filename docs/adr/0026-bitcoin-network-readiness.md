@@ -1,4 +1,4 @@
-# ADR 0025: Bitcoin network readiness and confirmation handling
+# ADR 0026: Bitcoin network readiness and confirmation handling
 
 Date: 27 November 2026. Status: implemented; validation and release gates are
 recorded in the [change record](../changes/2026-11-27-bitcoin-readiness.md).

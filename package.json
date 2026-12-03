@@ -2,7 +2,9 @@
   "name": "qd-wallet",
   "private": true,
   "packageManager": "pnpm@9.15.0",
-  "engines": { "node": ">=22" },
+  "engines": {
+    "node": ">=22"
+  },
   "scripts": {
     "build": "turbo run build",
     "dev": "turbo run dev",
@@ -11,6 +13,8 @@
     "test": "turbo run test"
   },
   "devDependencies": {
+    "@neon/config": "1.14.8",
+    "@neon/env": "2.1.11",
     "turbo": "2.11.3",
     "typescript": "6.0.3"
   },
@@ -20,7 +24,10 @@
       "protobufjs@8": "^8.8.1",
       "@grpc/grpc-js@1": "^1.14.7",
       "source-map-js@1": "^1.2.4",
-      "vite@8": "^8.3.3"
+      "vite@8": "^8.3.3",
+      "cross-spawn@7": "7.1.0",
+      "ws@8": "8.23.0",
+      "terser@5": "5.51.3"
     }
   }
 }

@@ -154,6 +154,11 @@ interface SessionState {
   status: 'unknown' | 'no-vault' | 'locked' | 'unlocked';
   backedUp: boolean;
   apiOnline: boolean;
+  /**
+   * ADR 0025: this browser's account differs from the account that owns the
+   * wallet's recovery phrase (a duplicate made before phrase recovery existed).
+   */
+  recoveryConflict: boolean;
   set(p: Partial<Omit<SessionState, 'set'>>): void;
 }
 
@@ -161,6 +166,7 @@ export const useSession = create<SessionState>()((set) => ({
   status: 'unknown',
   backedUp: true,
   apiOnline: true,
+  recoveryConflict: false,
   set: (p) => set(p),
 }));
 

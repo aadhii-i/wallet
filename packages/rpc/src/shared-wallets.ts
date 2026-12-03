@@ -32,6 +32,8 @@ export interface SharedParticipant {
   status: ParticipantStatus;
   joinedAt: string;
   revokedAt?: string;
+  /** ADR 0025: when this participant last recovered their account and moved their seat to a new device. */
+  deviceRelinkedAt?: string;
 }
 
 export interface SharedAccount {

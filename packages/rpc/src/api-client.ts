@@ -18,6 +18,7 @@ import type {
   ApiHederaHistoryPage,
   ApiNetwork,
   ApiTransaction,
+  RecoveryStatus,
   ApiWallet,
   BitcoinAddressType,
   BitcoinNetworkName,
@@ -100,6 +101,14 @@ export interface ApiClientOptions {
    * belongs to a previous device, so it must not be adopted via refresh.
    */
   freshDevice?: boolean;
+  /**
+   * Called when this device key has no account (login answered 401/404).
+   * ADR 0025: the client never registers implicitly; the app decides, e.g.
+   * recover the account of the unlocked recovery phrase, and register a new
+   * account only when no account uses that phrase. Without it, ensureSession
+   * throws ApiError(401, 'NEEDS_ACCOUNT').
+   */
+  resolveAccount?: (client: ApiClient) => Promise<Session>;
   fetch?: typeof fetch;
   /** Mobile only: secure token persistence (SecureStore). */
   tokenStore?: {
@@ -134,7 +143,7 @@ export class ApiClient {
     return this.session;
   }
 
-  /** Ensures a valid session exists: refresh → login → register. */
+  /** Ensures a valid session exists: refresh → login → opts.resolveAccount. */
   async ensureSession(): Promise<Session> {
     if (this.session && Date.parse(this.session.accessExpiresAt) - Date.now() > 30_000) return this.session;
     this.authInFlight ??= this.authenticate().finally(() => {
@@ -152,10 +161,145 @@ export class ApiClient {
       return this.adopt(await this.challengeAndSubmit('/v1/auth/login'));
     } catch (e) {
       if (e instanceof ApiError && (e.status === 401 || e.status === 404)) {
-        return this.adopt(await this.challengeAndSubmit('/v1/auth/register'));
+        if (!this.opts.resolveAccount) throw new ApiError(401, 'NEEDS_ACCOUNT');
+        return this.adopt(await this.opts.resolveAccount(this));
       }
       throw e;
     }
+  }
+
+  /** Creates a NEW account for this device key (explicit; ADR 0025). */
+  async registerAccount(): Promise<Session> {
+    return this.adopt(await this.challengeAndSubmit('/v1/auth/register'));
+  }
+
+  /**
+   * Adds this device to the account that owns a recovery-phrase key (ADR 0025).
+   * `signRecovery` gets the server challenge and must return the recovery
+   * key's signature (the vault worker checks the message before signing).
+   * Throws ApiError 404 NO_ACCOUNT_FOR_PHRASE when no account uses the phrase.
+   */
+  async recoverAccount(params: {
+    recoveryPublicKey: string;
+    signRecovery: (challenge: { message: string; challengeId: string; nonce: string; origin: string; deviceSpki: string }) => Promise<string>;
+    revokeOtherDevices: boolean;
+  }): Promise<{ session: Session; revokedDevices: string[] }> {
+    const deviceSpki = b64url(await this.opts.deviceKey.publicKeySpki());
+    const ch = await this.json<Challenge>(
+      'POST',
+      '/v1/auth/recover/challenge',
+      { devicePublicKey: deviceSpki, recoveryPublicKey: params.recoveryPublicKey },
+      { auth: false },
+    );
+    const expectedPrefix = `QDWallet-Recover|v1|${this.opts.expectedOrigin}|${ch.challengeId}|${ch.nonce}|`;
+    if (!ch.message.startsWith(expectedPrefix) || ch.message.split('|').length !== 8) throw new ApiError(400, 'BAD_CHALLENGE');
+    if (Date.parse(ch.expiresAt) < Date.now()) throw new ApiError(400, 'CHALLENGE_EXPIRED');
+    const deviceSignature = b64url(await this.opts.deviceKey.sign(new TextEncoder().encode(ch.message)));
+    const recoverySignature = await params.signRecovery({
+      message: ch.message, challengeId: ch.challengeId, nonce: ch.nonce, origin: this.opts.expectedOrigin, deviceSpki,
+    });
+    const res = await this.json<Session & { revokedDevices?: string[] }>(
+      'POST',
+      '/v1/auth/recover',
+      {
+        challengeId: ch.challengeId, deviceSignature, recoverySignature, platform: this.opts.platform,
+        label: this.opts.deviceLabel ?? 'Web browser', revokeOtherDevices: params.revokeOtherDevices,
+      },
+      { auth: false },
+    );
+    const { revokedDevices = [], ...session } = res;
+    return { session: await this.adopt(session), revokedDevices };
+  }
+
+  /**
+   * Enrols the recovery-phrase key for the signed-in account. `sign` must
+   * return the recovery key's signature over the enrolment message (the vault
+   * worker builds it). Resolves 'created' or 'exists'; throws ApiError 409
+   * RECOVERY_KEY_IN_USE when another account uses this phrase.
+   */
+  async enrolRecoveryKey(
+    sign: (p: { origin: string; userId: string; deviceId: string; issuedAt: number }) => Promise<{ recoveryPublicKey: string; signature: string }>,
+  ): Promise<'created' | 'exists'> {
+    const session = await this.ensureSession();
+    const issuedAt = Math.floor(Date.now() / 1000);
+    const { recoveryPublicKey, signature } = await sign({ origin: this.opts.expectedOrigin, userId: session.userId, deviceId: session.deviceId, issuedAt });
+    await this.ensureSession();
+    const res = await this.raw('POST', '/v1/recovery/seed', JSON.stringify({ recoveryPublicKey, issuedAt, signature }), { auth: true });
+    if (res.status === 201) return 'created';
+    if (res.status === 200) return 'exists';
+    const problem = (await res.json().catch(() => undefined)) as Problem | undefined;
+    throw new ApiError(res.status, problem?.code ?? `HTTP_${res.status}`, problem);
+  }
+
+  /** The signed-in account's recovery methods. */
+  recoveryStatus(): Promise<RecoveryStatus> {
+    return this.json<RecoveryStatus>('GET', '/v1/recovery');
+  }
+
+  // ---------- password recovery (ADR 0025, OPAQUE) ----------
+
+  passwordRegisterStart(username: string, registrationRequest: string): Promise<{ registrationResponse: string; serverIdentity: string }> {
+    return this.json('POST', '/v1/recovery/password/register/start', { username, registrationRequest });
+  }
+
+  passwordRegisterFinish(
+    username: string,
+    registrationRecord: string,
+    bundle: { version: number; nonce: string; ciphertext: string },
+  ): Promise<{ username: string; enabled: boolean }> {
+    return this.json('POST', '/v1/recovery/password/register/finish', { username, registrationRecord, bundle });
+  }
+
+  disablePasswordRecovery(): Promise<void> {
+    return this.json<void>('DELETE', '/v1/recovery/password');
+  }
+
+  /** Unauthenticated: a new device has no session yet. 429 LOCKED after too many attempts. */
+  passwordLoginStart(username: string, startLoginRequest: string): Promise<{ loginId: string; loginResponse: string; serverIdentity: string }> {
+    return this.json('POST', '/v1/recovery/password/login/start', { username, startLoginRequest }, { auth: false });
+  }
+
+  /** 401 INVALID_CREDENTIALS for a wrong password or unknown username alike. */
+  passwordLoginFinish(loginId: string, finishLoginRequest: string): Promise<{ grant: string }> {
+    return this.json('POST', '/v1/recovery/password/login/finish', { loginId, finishLoginRequest }, { auth: false });
+  }
+
+  passwordBundle(grant: string): Promise<{ version: number; nonce: string; ciphertext: string }> {
+    return this.json('POST', '/v1/recovery/password/bundle', { grant }, { auth: false });
+  }
+
+  // ---------- escrows and seat re-link (ADR 0025) ----------
+
+  /** Stores this participant's phrase-encrypted share for a key generation. */
+  putShareEscrow(keygenId: string, body: { walletId: string; partyIndex: number; envelope: string }): Promise<void> {
+    return this.json<void>('PUT', `/v1/recovery/share-escrows/${encodeURIComponent(keygenId)}`, body);
+  }
+
+  shareEscrows(): Promise<{ escrows: { walletId: string; keygenId: string; partyIndex: number; envelope: string; updatedAt: string }[] }> {
+    return this.json('GET', '/v1/recovery/share-escrows');
+  }
+
+  /** Stores a phrase-encrypted native policy. */
+  putPolicyEscrow(chain: 'bitcoin' | 'hedera', policyId: string, body: { walletId?: string; envelope: string }): Promise<void> {
+    return this.json<void>('PUT', `/v1/recovery/policy-escrows/${chain}/${encodeURIComponent(policyId)}`, body);
+  }
+
+  policyEscrows(): Promise<{ escrows: { chain: 'bitcoin' | 'hedera'; policyId: string; walletId?: string; envelope: string; updatedAt: string }[] }> {
+    return this.json('GET', '/v1/recovery/policy-escrows');
+  }
+
+  /**
+   * Moves this user's shared-wallet seats to this device. `sign` returns the
+   * recovery key's signature over the re-link message (the vault worker builds it).
+   */
+  async relinkSeats(
+    sign: (p: { origin: string; userId: string; deviceId: string; deviceSpki: string; issuedAt: number }) => Promise<string>,
+  ): Promise<{ relinkedWallets: string[] }> {
+    const session = await this.ensureSession();
+    const issuedAt = Math.floor(Date.now() / 1000);
+    const deviceSpki = b64url(await this.opts.deviceKey.publicKeySpki());
+    const signature = await sign({ origin: this.opts.expectedOrigin, userId: session.userId, deviceId: session.deviceId, deviceSpki, issuedAt });
+    return this.json('POST', '/v1/shared-wallets/relink', { issuedAt, signature });
   }
 
   private async tryRefresh(): Promise<Session | null> {

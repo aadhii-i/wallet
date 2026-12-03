@@ -13,16 +13,14 @@ const password = 'Correct-Horse-42';
 
 async function importWallet(page: Page) {
   await page.goto('/onboarding');
-  await page.getByRole('link', { name: 'I have a recovery phrase' }).click();
+  await page.getByRole('link', { name: 'Log in with password' }).click();
+  await page.getByRole('link', { name: 'Forgot password? Use your recovery phrase' }).click();
   await page.getByLabel('Word 1', { exact: true }).fill(phrase);
   await page.getByRole('button', { name: 'Continue', exact: true }).click();
   await page.getByLabel('New password', { exact: true }).fill(password);
   await page.getByLabel('Confirm password').fill(password);
   await page.getByRole('button', { name: 'Import wallet' }).click();
-  await expect(page.getByRole('heading', { name: 'Your wallet is ready' })).toBeVisible({
-    timeout: 60000,
-  });
-  await page.getByRole('button', { name: 'Open wallet' }).click();
+  await page.getByRole('button', { name: /^(Open wallet|Continue)$/ }).click({ timeout: 60000 });
 }
 
 async function selectBitcoin(page: Page, chain: 'mainnet' | 'testnet4') {

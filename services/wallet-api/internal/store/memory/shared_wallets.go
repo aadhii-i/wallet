@@ -33,6 +33,8 @@ type sharedStore struct {
 	executions  map[uuid.UUID]*store.Execution // by proposal
 	// gasTransfers by "chainID/txHash"
 	gasTransfers map[string]*store.GasTransfer
+	// deviceKeys: previous device bindings by member (ADR 0025)
+	deviceKeys map[uuid.UUID][]*store.MemberDeviceKey
 }
 
 func newSharedStore() *sharedStore {
@@ -53,6 +55,7 @@ func newSharedStore() *sharedStore {
 		sids:         map[string]bool{},
 		executions:   map[uuid.UUID]*store.Execution{},
 		gasTransfers: map[string]*store.GasTransfer{},
+		deviceKeys:   map[uuid.UUID][]*store.MemberDeviceKey{},
 	}
 }
 

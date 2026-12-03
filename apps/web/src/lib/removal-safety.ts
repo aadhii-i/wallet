@@ -62,7 +62,7 @@ export function removalBlockers(local: LocalRemovalSafety, sharedWalletCount: nu
   const reasons: string[] = [];
   if (local.sharedRecords || sharedWalletCount > 0)
     reasons.push(
-      'This device belongs to a shared wallet or holds shared signing records. A recovery phrase alone cannot restore its signing shares or registered device identity. Removal is blocked until a supported recovery or migration path is available.',
+      'This device belongs to a shared wallet or holds shared signing records. Account recovery can restore available encrypted backups, but this removal check has not verified those backups or replacement-device signing. Keep this device until recovery or migration is verified.',
     );
   if (local.bitcoinTransactions)
     reasons.push(

@@ -132,6 +132,8 @@ type View struct {
 	KeyGenParts []*store.KeygenParticipant
 	// AccountKeys are the registered pk_j (and QdAccount addresses) under the active key.
 	AccountKeys map[uuid.UUID]*store.AccountKey
+	// RelinkedAt: when each participant's seat last moved to a new device (ADR 0025).
+	RelinkedAt map[uuid.UUID]time.Time
 }
 
 func (s *Service) CreateWallet(ctx context.Context, p *auth.Principal, name, displayName string) (*store.SharedWallet, error) {
@@ -216,6 +218,7 @@ func (s *Service) GetWallet(ctx context.Context, p *auth.Principal, walletID uui
 	}
 	v := &View{Wallet: w, Me: me, Members: members, Active: active, Required: required, Accounts: accounts}
 	v.AccountKeys = s.accountKeys(ctx, w, accounts)
+	v.RelinkedAt = s.relinkedAt(ctx, members)
 	if v.KeyGen, v.KeyGenParts, err = s.latestKeygen(ctx, walletID); err != nil {
 		return nil, err
 	}

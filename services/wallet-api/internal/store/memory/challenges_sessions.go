@@ -18,6 +18,9 @@ func (s *challengeStore) Create(ctx context.Context, c *store.Challenge) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	cp := *c
+	if cp.Purpose == "" {
+		cp.Purpose = store.ChallengePurposeAuth
+	}
 	s.data[c.ID.String()] = &cp
 	return nil
 }

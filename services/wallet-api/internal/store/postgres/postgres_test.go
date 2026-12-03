@@ -54,8 +54,9 @@ func TestPostgresUserDeviceRoundTrip(t *testing.T) {
 	}
 
 	deviceID := uuid.New()
+	pubKey := []byte("test-pubkey-" + uuid.NewString()) // unique per run: the test database is reused
 	err = st.Devices().Create(ctx, &store.Device{
-		ID: deviceID, UserID: userID, PublicKey: []byte("test-pubkey-1"), Platform: store.PlatformWeb,
+		ID: deviceID, UserID: userID, PublicKey: pubKey, Platform: store.PlatformWeb,
 		Label: "Test", LastSeenAt: time.Now().UTC(), CreatedAt: time.Now().UTC(),
 	})
 	if err != nil {
@@ -64,7 +65,7 @@ func TestPostgresUserDeviceRoundTrip(t *testing.T) {
 
 	// Duplicate public key must conflict.
 	err = st.Devices().Create(ctx, &store.Device{
-		ID: uuid.New(), UserID: userID, PublicKey: []byte("test-pubkey-1"), Platform: store.PlatformWeb,
+		ID: uuid.New(), UserID: userID, PublicKey: pubKey, Platform: store.PlatformWeb,
 		LastSeenAt: time.Now().UTC(), CreatedAt: time.Now().UTC(),
 	})
 	if err == nil {

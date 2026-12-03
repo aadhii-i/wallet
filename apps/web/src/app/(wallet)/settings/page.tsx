@@ -14,6 +14,7 @@ import { NetworkDot } from '@/components/wallet/network-sheet';
 import { RemoveWalletSheet } from '@/features/security/remove-wallet-sheet';
 import { sharedDeviceHref } from '@/lib/wallet-navigation';
 import { GasServiceSection } from '@/features/gas-service/gas-service-account';
+import { RecoverySettings } from '@/features/recovery/recovery-settings';
 
 const LOCK_OPTIONS = [1, 5, 15, 30, 60];
 
@@ -143,6 +144,10 @@ export default function SettingsPage() {
           </Group>
         </div>
       )}
+
+      <Group title="Recovery" hint="How this account is restored on a new device. Your keys never leave this device in readable form.">
+        <RecoverySettings />
+      </Group>
 
       <Group title="About">
         <Row icon={<Server size={18} />} label="Version" value="0.1.0 (V1 preview)" />
