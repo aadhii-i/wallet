@@ -610,16 +610,16 @@ export class ApiClient {
       { keygenId, membershipVersion, kind, session, payload, signature },
     );
   }
-  hederaAccountInfo(accountId: string) {
+  hederaAccountInfo<N extends 'mainnet' | 'testnet' = 'testnet'>(accountId: string, network: N = 'testnet' as N) {
     return this.json<{
       accountId: string;
-      network: 'testnet';
+      network: N;
       tinybars: string;
       balanceTimestamp: string;
       deleted: boolean;
       receiverSignatureRequired: boolean;
       key: { type: string; key: string };
-    }>('GET', `/v1/hedera/testnet/account/${encodeURIComponent(accountId)}/info`);
+    }>('GET', `/v1/hedera/${network}/account/${encodeURIComponent(accountId)}/info`);
   }
   hederaSharedHistory(accountId: string, cursor?: string) {
     return this.json<{
@@ -680,24 +680,25 @@ export class ApiClient {
 
   // ---------- Hedera ----------
 
-  /** Fetches the HBAR balance for a Hedera Testnet account. */
-  hederaBalance(accountId: string) {
-    return this.json<ApiHederaBalance>('GET', `/v1/hedera/testnet/account/${encodeURIComponent(accountId)}/balance`);
+  /** Fetches the HBAR balance for an account on the selected Hedera ledger. */
+  hederaBalance(accountId: string, network: 'mainnet' | 'testnet' = 'testnet') {
+    return this.json<ApiHederaBalance>('GET', `/v1/hedera/${network}/account/${encodeURIComponent(accountId)}/balance${network === 'mainnet' ? '?exact=true' : ''}`);
   }
 
-  /** Fetches one page of CRYPTOTRANSFER history for a Hedera Testnet account. */
-  hederaHistory(accountId: string, cursor?: string) {
-    const q = cursor ? `?cursor=${encodeURIComponent(cursor)}` : '';
+  /** Fetches one page of CRYPTOTRANSFER history for an account on the selected Hedera ledger. */
+  hederaHistory(accountId: string, cursor?: string, network: 'mainnet' | 'testnet' = 'testnet') {
+    const q = `?exact=true${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ''}`;
     return this.json<ApiHederaHistoryPage>(
       'GET',
-      `/v1/hedera/testnet/account/${encodeURIComponent(accountId)}/history${q}`,
+      `/v1/hedera/${network}/account/${encodeURIComponent(accountId)}/history${q}`,
     );
   }
 
   /** Registers a Hedera Account ID against an HD account. */
-  registerHederaAddress(accountId: string, hederaAccountId: string, hexPubKey: string) {
+  registerHederaAddress(accountId: string, hederaAccountId: string, hexPubKey: string, network: 'mainnet' | 'testnet' = 'testnet') {
     return this.json<ApiAddress>('PUT', `/v1/accounts/${accountId}/addresses`, {
       networkFamily: 'hedera',
+      network,
       address: hederaAccountId,
       hexPubKey,
     });

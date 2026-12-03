@@ -68,7 +68,7 @@ export function useAdapter(): BlockchainAdapter {
   const btcAddressType = useMeta((s) => s.btcAddressType);
   const hederaAccountId = useMeta((s) =>
     network.family === 'hedera'
-      ? readLinkedHederaAccount(s.hederaAccountIds, account?.index)
+      ? readLinkedHederaAccount(s.hederaAccountIds, account?.index, network.hedera.chain)
       : undefined,
   );
   return useMemo(
@@ -150,7 +150,7 @@ export function useAccountAddress(): string | undefined {
   const btc = useBitcoinAddressForAccount(account?.index);
   const hederaAccountId = useMeta((s) =>
     network.family === 'hedera'
-      ? readLinkedHederaAccount(s.hederaAccountIds, account?.index)
+      ? readLinkedHederaAccount(s.hederaAccountIds, account?.index, network.hedera.chain)
       : undefined,
   );
   if (network.family === 'bitcoin') return btc;
@@ -237,7 +237,7 @@ export function useActivity(account: AccountMeta | undefined) {
   const bitcoin = network.family === 'bitcoin';
   const hedera = network.family === 'hedera';
   const hederaAccountId = useMeta((s) =>
-    hedera ? readLinkedHederaAccount(s.hederaAccountIds, account?.index) : undefined,
+    hedera ? readLinkedHederaAccount(s.hederaAccountIds, account?.index, network.hedera.chain) : undefined,
   );
   const scope = hedera ? hederaAccountId : bitcoin ? address : account?.apiId;
   const remote = useQuery({
@@ -250,7 +250,7 @@ export function useActivity(account: AccountMeta | undefined) {
     queryFn: async () => {
       const api = await getApi();
       if (network.family === 'hedera') {
-        return (await api.hederaHistory(scope!, undefined)).items.map((i) => ({
+        return (await api.hederaHistory(scope!, undefined, network.hedera.chain)).items.map((i) => ({
           hash: i.transactionId,
           networkId: i.networkId,
           direction: i.direction,

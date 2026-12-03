@@ -18,12 +18,9 @@ const KEY = 'qd-recovery-summary';
 
 export async function finishRecovery(password: string): Promise<RecoverySummary> {
   await syncWithBackend(); // joins the account of this phrase (or creates one if none exists)
-  try {
-    await vault.call('qdShareUnlock', { password }); // shares are restored into the share store
-  } catch {
-    // Without it, shares cannot be restored now; the shared-wallet page offers it later.
-  }
-  const report = await restoreAfterRecovery();
+  // Create shared storage only when a share or native-policy escrow needs it.
+  // Empty personal recovery must not trigger the shared-record removal guard.
+  const report = await restoreAfterRecovery(() => vault.call('qdShareUnlock', { password }));
   let otherDevices: RecoverySummary['otherDevices'] = [];
   try {
     const { devices } = await (await getApi()).devices();

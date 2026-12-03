@@ -59,6 +59,8 @@ export interface Device {
 }
 
 export interface ApiAddress {
+  /** Hedera ledger; missing means legacy Testnet. */
+  network?: string;
   id: string;
   networkFamily: 'evm' | 'bitcoin' | 'hedera';
   address: string;
@@ -171,6 +173,9 @@ export interface ApiBtcUtxo {
 
 /** `estimatesmartfee` results in sat/vB, already clamped server-side. */
 export interface ApiBtcFees {
+  /** Required by current clients before a quote can authorize receiving/spending. */
+  live?: boolean;
+  capped?: boolean;
   low: number;
   market: number;
   aggressive: number;
@@ -203,7 +208,7 @@ export interface ApiBtcBroadcastResult {
 
 export interface ApiHederaBalance {
   accountId: string;
-  tinybars: number;
+  tinybars: number | string;
   hbar: string;
 }
 
@@ -220,10 +225,10 @@ export interface ApiHederaActivityItem {
   from: string;
   to: string;
   /** 1 HBAR = 100,000,000 tinybars. */
-  amountTinybars: number;
+  amountTinybars: number | string;
   /** Pre-formatted display string (truncated, never rounded), e.g. "1.00000000 HBAR". */
   hbar: string;
-  feeTinybars: number;
+  feeTinybars: number | string;
   status: 'confirmed' | 'failed';
   networkId: string;
 }

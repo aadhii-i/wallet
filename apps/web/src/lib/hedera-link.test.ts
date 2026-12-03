@@ -385,3 +385,13 @@ describe('hederaPublicKeysMatch', () => {
     expect(hederaPublicKeysMatch('', '')).toBe(false);
   });
 });
+
+
+describe('Hedera ledger isolation',()=>{
+ it('preserves legacy Testnet mappings and stores mainnet separately',()=>{
+  const linked=withLinkedHederaAccount({0:'0.0.123'},0,'0.0.456','mainnet');
+  expect(readLinkedHederaAccount(linked,0,'testnet')).toBe('0.0.123');
+  expect(readLinkedHederaAccount(linked,0,'mainnet')).toBe('0.0.456');
+  expect(readLinkedHederaAccount({0:'0.0.123'},0,'mainnet')).toBeUndefined();
+ });
+});

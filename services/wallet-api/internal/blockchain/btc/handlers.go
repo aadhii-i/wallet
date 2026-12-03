@@ -12,16 +12,30 @@ import (
 	"github.com/qdwallet/wallet-api/internal/platform/httpx"
 )
 
-// Handlers serves the Bitcoin endpoints. A nil service means Bitcoin is not
-// configured at all; every route then answers 404 so the API does not leak
-// whether a node exists.
+// Handlers serves only explicitly configured Bitcoin networks. Missing networks
+// return 404 and never fall back to another network's service.
 type Handlers struct {
-	svc *Service
+	services map[Network]*Service
 }
 
 // NewHandlers builds the Bitcoin HTTP handlers. svc may be nil.
 func NewHandlers(svc *Service) *Handlers {
-	return &Handlers{svc: svc}
+	services := make(map[Network]*Service)
+	if svc != nil {
+		services[svc.Network()] = svc
+	}
+	return NewNetworkHandlers(services)
+}
+
+// NewNetworkHandlers keeps providers separate. Missing networks fail closed.
+func NewNetworkHandlers(services map[Network]*Service) *Handlers {
+	copy := make(map[Network]*Service)
+	for network, svc := range services {
+		if svc != nil && ValidNetwork(network) && svc.Network() == network {
+			copy[network] = svc
+		}
+	}
+	return &Handlers{services: copy}
 }
 
 func (h *Handlers) GetIdentity(w http.ResponseWriter, r *http.Request) {
@@ -29,26 +43,26 @@ func (h *Handlers) GetIdentity(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	body, err := h.svc.esplora.get(r.Context(), "/block-height/0")
-	expected := "000000000019d6689c085ae165831e934ff763ae46a2a6c172b3f1b60a8ce26f"
-	if network == NetworkTestnet4 {
-		expected = "00000000da84f2bafbbc53dee25a72ae507ff4914b867c565be350b0da8bf043"
-	}
-	if err != nil || strings.TrimSpace(string(body)) != expected {
-		httpx.WriteProblem(w, r, 503, "BTC_NETWORK_MISMATCH", "Network unavailable", "Bitcoin upstream identity does not match configuration")
-		return
-	}
-	httpx.WriteJSON(w, 200, map[string]string{"genesis": expected})
+	httpx.WriteJSON(w, 200, map[string]string{"genesis": Genesis(network)})
 }
 
 // GetFees implements GET /v1/btc/{network}/fees.
 func (h *Handlers) GetFees(w http.ResponseWriter, r *http.Request) {
-	if _, ok := h.resolve(w, r); !ok {
+	network, ok := h.resolve(w, r)
+	if !ok {
 		return
 	}
-	quote, err := h.svc.Fees(r.Context())
+	quote, err := h.services[network].Fees(r.Context())
 	if err != nil {
 		httpx.InternalError(w, r, "INTERNAL", "")
+		return
+	}
+	if !quote.Live || quote.Capped {
+		code, detail := "BTC_FEES_UNAVAILABLE", "Current Bitcoin fees and chain height could not be verified"
+		if quote.Capped {
+			code, detail = "BTC_FEE_CAP_EXCEEDED", "Current fee estimates exceed the configured operator limit"
+		}
+		httpx.WriteProblem(w, r, http.StatusServiceUnavailable, code, "Bitcoin fees unavailable", detail)
 		return
 	}
 	httpx.WriteJSON(w, http.StatusOK, map[string]any{"fees": quote})
@@ -65,7 +79,7 @@ func (h *Handlers) GetUTXOs(w http.ResponseWriter, r *http.Request) {
 		httpx.BadRequest(w, r, "INVALID_ADDRESS", "address is not a valid address for this network")
 		return
 	}
-	utxos, err := h.svc.UTXOs(r.Context(), address)
+	utxos, err := h.services[network].UTXOs(r.Context(), address)
 	if err != nil {
 		httpx.InternalError(w, r, "INTERNAL", "")
 		return
@@ -84,7 +98,7 @@ func (h *Handlers) GetAddressUsed(w http.ResponseWriter, r *http.Request) {
 		httpx.BadRequest(w, r, "INVALID_ADDRESS", "invalid address")
 		return
 	}
-	transactions, err := h.svc.esplora.GetAddressTxs(r.Context(), address, "")
+	transactions, err := h.services[network].esplora.GetAddressTxs(r.Context(), address, "")
 	if err != nil {
 		httpx.WriteProblem(w, r, http.StatusServiceUnavailable, "BTC_DISCOVERY_UNAVAILABLE", "Discovery unavailable", "could not determine address activity")
 		return
@@ -109,7 +123,7 @@ func (h *Handlers) GetHistory(w http.ResponseWriter, r *http.Request) {
 			limit = n
 		}
 	}
-	items, next, err := h.svc.History(r.Context(), address, r.URL.Query().Get("cursor"), limit)
+	items, next, err := h.services[network].History(r.Context(), address, r.URL.Query().Get("cursor"), limit)
 	if err != nil {
 		httpx.InternalError(w, r, "INTERNAL", "")
 		return
@@ -123,7 +137,8 @@ func (h *Handlers) GetHistory(w http.ResponseWriter, r *http.Request) {
 
 // GetTransaction implements GET /v1/btc/{network}/tx/{hash}.
 func (h *Handlers) GetTransaction(w http.ResponseWriter, r *http.Request) {
-	if _, ok := h.resolve(w, r); !ok {
+	network, ok := h.resolve(w, r)
+	if !ok {
 		return
 	}
 	hash := strings.TrimSpace(chi.URLParam(r, "hash"))
@@ -131,7 +146,7 @@ func (h *Handlers) GetTransaction(w http.ResponseWriter, r *http.Request) {
 		httpx.BadRequest(w, r, "INVALID_TXID", "transaction id must be 64 hex characters")
 		return
 	}
-	detail, err := h.svc.Transaction(r.Context(), hash)
+	detail, err := h.services[network].Transaction(r.Context(), hash)
 	if err != nil {
 		if errors.Is(err, ErrTxNotFound) {
 			httpx.NotFound(w, r, "NOT_FOUND", "")
@@ -145,7 +160,8 @@ func (h *Handlers) GetTransaction(w http.ResponseWriter, r *http.Request) {
 
 // Broadcast implements POST /v1/btc/{network}/broadcast with body {"raw":"<hex>"}.
 func (h *Handlers) GetRawTransaction(w http.ResponseWriter, r *http.Request) {
-	if _, ok := h.resolve(w, r); !ok {
+	network, ok := h.resolve(w, r)
+	if !ok {
 		return
 	}
 	hash := chi.URLParam(r, "hash")
@@ -153,7 +169,7 @@ func (h *Handlers) GetRawTransaction(w http.ResponseWriter, r *http.Request) {
 		httpx.BadRequest(w, r, "INVALID_TXID", "invalid transaction id")
 		return
 	}
-	raw, err := h.svc.esplora.GetRawTransaction(r.Context(), hash)
+	raw, err := h.services[network].esplora.GetRawTransaction(r.Context(), hash)
 	if err != nil {
 		httpx.WriteProblem(w, r, http.StatusServiceUnavailable, "BTC_PREVOUT_UNAVAILABLE", "Previous transaction unavailable", "could not verify the previous transaction")
 		return
@@ -163,7 +179,8 @@ func (h *Handlers) GetRawTransaction(w http.ResponseWriter, r *http.Request) {
 
 // Broadcast implements POST /v1/btc/{network}/broadcast with body {"raw":"<hex>"}.
 func (h *Handlers) Broadcast(w http.ResponseWriter, r *http.Request) {
-	if _, ok := h.resolve(w, r); !ok {
+	network, ok := h.resolve(w, r)
+	if !ok {
 		return
 	}
 	body, err := io.ReadAll(r.Body)
@@ -182,7 +199,7 @@ func (h *Handlers) Broadcast(w http.ResponseWriter, r *http.Request) {
 		httpx.BadRequest(w, r, "INVALID_REQUEST", "body must be {\"raw\":\"<hex>\"}")
 		return
 	}
-	txid, err := h.svc.Broadcast(r.Context(), payload.Raw)
+	txid, err := h.services[network].Broadcast(r.Context(), payload.Raw)
 	if err != nil {
 		if errors.Is(err, ErrInvalidTx) {
 			httpx.BadRequest(w, r, "INVALID_TX", "transaction was rejected by the Bitcoin node")
@@ -194,17 +211,26 @@ func (h *Handlers) Broadcast(w http.ResponseWriter, r *http.Request) {
 	httpx.WriteJSON(w, http.StatusOK, map[string]any{"txid": txid})
 }
 
-// resolve checks the requested network against the configured one. A
-// network this server does not serve is a 404, not a 400: the client must
-// not be able to probe which networks exist.
+// resolve selects exactly the requested service and checks its upstream.
+// A missing network returns 404; unavailable or mismatched identity returns 503.
 func (h *Handlers) resolve(w http.ResponseWriter, r *http.Request) (Network, bool) {
 	requested := Network(chi.URLParam(r, "network"))
 	if !ValidNetwork(requested) {
 		httpx.NotFound(w, r, "NOT_FOUND", "")
 		return "", false
 	}
-	if h.svc == nil || !ValidNetwork(h.svc.Network()) || h.svc.Network() != requested {
+	svc := h.services[requested]
+	if svc == nil {
 		httpx.NotFound(w, r, "NOT_FOUND", "")
+		return "", false
+	}
+	fresh := strings.HasSuffix(r.URL.Path, "/identity") || strings.HasSuffix(r.URL.Path, "/broadcast")
+	if err := svc.CheckNetwork(r.Context(), fresh); err != nil {
+		code, detail := "BTC_UPSTREAM_UNAVAILABLE", "The selected Bitcoin network could not be verified"
+		if errors.Is(err, ErrNetworkMismatch) {
+			code, detail = "BTC_NETWORK_MISMATCH", "Bitcoin upstream identity does not match the selected network"
+		}
+		httpx.WriteProblem(w, r, http.StatusServiceUnavailable, code, "Bitcoin network unavailable", detail)
 		return "", false
 	}
 	return requested, true

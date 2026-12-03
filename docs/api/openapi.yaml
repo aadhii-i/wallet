@@ -626,11 +626,15 @@ paths:
           application/json:
             schema:
               type: object
-              required: [networkFamily, address, proof]
+              required: [networkFamily, address]
+              description: EVM and Bitcoin registrations require their ownership proof. Bitcoin also requires network and addressType. Hedera requires hexPubKey, verified against the selected ledger; omitted Hedera network means legacy Testnet.
               properties:
-                networkFamily: { type: string, enum: [evm] }
-                address: { type: string, pattern: "^0x[0-9a-fA-F]{40}$" }
-                proof: { type: string, pattern: "^0x[0-9a-fA-F]{130}$" }
+                networkFamily: { type: string, enum: [evm, bitcoin, hedera] }
+                address: { type: string }
+                proof: { type: string }
+                network: { type: string, enum: [mainnet, testnet, testnet4] }
+                addressType: { type: string, enum: [p2wpkh, p2tr] }
+                hexPubKey: { type: string, description: Compressed public key for Hedera ownership verification. }
       responses:
         "200": { description: Registered, content: { application/json: { schema: { $ref: "#/components/schemas/Address" } } } }
         "400": { $ref: "#/components/responses/Problem" }
@@ -669,8 +673,10 @@ paths:
       tags: [bitcoin]
       operationId: btcFees
       description: |
-        Fee estimates from the operator's Bitcoin Core node, in sat/vB, already
-        clamped to the server's configured floor and ceiling.
+        Current fee estimates from the selected network's Esplora service, in
+        sat/vB. Requires verified upstream identity, positive tip height and
+        live estimates. The configured floor may raise a valid estimate;
+        unavailable data and estimates above the operator ceiling return 503.
       security: [{ cookieAuth: [] }, { bearerAuth: [] }]
       responses:
         "200":
@@ -683,6 +689,7 @@ paths:
                 properties:
                   fees: { $ref: "#/components/schemas/BtcFees" }
         "404": { $ref: "#/components/responses/Problem" }
+        "503": { $ref: "#/components/responses/Problem" }
   /v1/btc/{network}/address/{address}/utxos:
     parameters:
       - { name: network, in: path, required: true, schema: { type: string, enum: [mainnet, testnet4] } }
@@ -792,7 +799,7 @@ paths:
     post:
       tags: [bitcoin]
       operationId: btcBroadcast
-      description: Broadcasts a signed raw transaction through the operator's Bitcoin Core node.
+      description: Broadcasts a signed raw transaction through the selected Esplora service after a fresh upstream genesis check. Unconfigured networks have no fallback.
       security: [{ cookieAuth: [] }, { bearerAuth: [] }]
       requestBody:
         required: true
@@ -1061,9 +1068,25 @@ paths:
         "403": { $ref: "#/components/responses/Problem" }
         "404": { $ref: "#/components/responses/Problem" }
         "409": { $ref: "#/components/responses/Problem" }
+  /v1/hedera/{network}/account/{accountId}/balance:
+    parameters:
+      - { name: network, in: path, required: true, schema: { type: string, enum: [mainnet, testnet] } }
+      - { name: accountId, in: path, required: true, schema: { type: string } }
+    get:
+      tags: [hedera]
+      operationId: hederaAccountBalance
+      description: Reads the explicitly selected ledger. exact=true returns tinybars as a decimal string to avoid floating-point rounding; legacy callers receive a JSON integer.
+      security: [{ cookieAuth: [] }, { bearerAuth: [] }]
+      parameters:
+        - { name: exact, in: query, schema: { type: boolean, default: false } }
+      responses:
+        "200": { description: Balance, content: { application/json: { schema: { type: object, required: [accountId, tinybars, hbar], properties: { accountId: { type: string }, tinybars: { oneOf: [{ type: string, pattern: "^[0-9]+$" }, { type: integer }] }, hbar: { type: string } } } } } }
+        "400": { $ref: "#/components/responses/Problem" }
+        "404": { $ref: "#/components/responses/Problem" }
+        "503": { $ref: "#/components/responses/Problem" }
   /v1/hedera/{network}/account/{accountId}/info:
     parameters:
-      - { name: network, in: path, required: true, schema: { type: string, enum: [testnet] } }
+      - { name: network, in: path, required: true, schema: { type: string, enum: [mainnet, testnet] } }
       - { name: accountId, in: path, required: true, schema: { type: string } }
     get:
       tags: [hedera]
@@ -1080,7 +1103,7 @@ paths:
                 required: [accountId, network, tinybars, balanceTimestamp, deleted, receiverSignatureRequired, key]
                 properties:
                   accountId: { type: string }
-                  network: { type: string, enum: [testnet] }
+                  network: { type: string, enum: [mainnet, testnet] }
                   tinybars: { type: string, pattern: "^[0-9]+$" }
                   balanceTimestamp: { type: string }
                   deleted: { type: boolean }
@@ -1090,7 +1113,7 @@ paths:
         "503": { $ref: "#/components/responses/Problem" }
   /v1/hedera/{network}/transaction/{transactionId}:
     parameters:
-      - { name: network, in: path, required: true, schema: { type: string, enum: [testnet] } }
+      - { name: network, in: path, required: true, schema: { type: string, enum: [mainnet, testnet] } }
       - { name: transactionId, in: path, required: true, schema: { type: string }, description: SDK numeric account ID and valid-start timestamp with nine nanosecond digits. }
     get:
       tags: [hedera]
@@ -1104,7 +1127,7 @@ paths:
         "503": { $ref: "#/components/responses/Problem" }
   /v1/hedera/{network}/account/{accountId}/history:
     parameters:
-      - { name: network, in: path, required: true, schema: { type: string, enum: [testnet] } }
+      - { name: network, in: path, required: true, schema: { type: string, enum: [mainnet, testnet] } }
       - { name: accountId, in: path, required: true, schema: { type: string } }
     get:
       tags: [hedera]
@@ -2169,14 +2192,15 @@ components:
       required: [id, networkFamily, address]
       properties:
         id: { type: string, format: uuid }
-        networkFamily: { type: string, enum: [evm] }
+        networkFamily: { type: string, enum: [evm, bitcoin, hedera] }
+        network: { type: string, description: Hedera ledger; legacy records are Testnet. Empty for EVM and Bitcoin registrations. }
         address: { type: string }
     Network:
       type: object
       required: [id, family, name, kind, nativeSymbol, nativeDecimals]
       properties:
         id: { type: string }
-        family: { type: string, enum: [evm, bitcoin, monero] }
+        family: { type: string, enum: [evm, bitcoin, hedera, monero] }
         chainId: { type: integer }
         name: { type: string }
         kind: { type: string, enum: [mainnet, testnet, local, unknown] }
@@ -2184,8 +2208,10 @@ components:
         nativeDecimals: { type: integer }
     BtcFees:
       type: object
-      required: [low, market, aggressive, tipHeight, quotedAt]
+      required: [live, capped, low, market, aggressive, tipHeight, quotedAt]
       properties:
+        live: { type: boolean, const: true, description: "Current upstream rates and positive chain height were obtained." }
+        capped: { type: boolean, const: false, description: "Rates above the operator ceiling return 503 instead of a capped quote." }
         low: { type: number, description: "sat/vB" }
         market: { type: number, description: "sat/vB" }
         aggressive: { type: number, description: "sat/vB" }

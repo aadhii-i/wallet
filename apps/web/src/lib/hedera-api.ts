@@ -36,45 +36,45 @@ export interface HederaActivityItem {
   direction: 'in' | 'out' | 'self';
   from: string;
   to: string;
-  amountTinybars: number;
+  amountTinybars: number | string;
   hbar: string;
-  feeTinybars: number;
+  feeTinybars: number | string;
   status: 'confirmed' | 'failed';
   networkId: string;
 }
 
 export interface HederaDataSource {
-  chain: 'testnet';
+  chain: 'mainnet' | 'testnet';
   getBalance(): Promise<bigint>;
   getHistory(cursor?: string): Promise<{ items: HederaActivityItem[]; nextCursor?: string }>;
 }
 
 /**
- * Creates a Hedera data source for the given Account ID on Testnet.
+ * Creates a Hedera data source for the given Account ID on the selected ledger.
  * Balance is returned as bigint tinybars; history items are passed through with
  * the backend's HBAR display string intact.
  */
-export function createHederaDataSource(accountId: string): HederaDataSource {
+export function createHederaDataSource(accountId: string, chain: 'mainnet' | 'testnet' = 'testnet'): HederaDataSource {
   return {
-    chain: 'testnet',
+    chain,
 
     async getBalance(): Promise<bigint> {
       const api = await getApi();
-      const result = await api.hederaBalance(accountId);
+      const result = await api.hederaBalance(accountId, chain);
       return BigInt(result.tinybars);
     },
 
     async getHistory(cursor?: string): Promise<{ items: HederaActivityItem[]; nextCursor?: string }> {
       const api = await getApi();
-      const res = await api.hederaHistory(accountId, cursor);
+      const res = await api.hederaHistory(accountId, cursor, chain);
       return { items: res.items, ...(res.nextCursor ? { nextCursor: res.nextCursor } : {}) };
     },
   };
 }
 
 /**
- * Minimal BlockchainAdapter for Hedera Testnet. Supports balance and history
- * queries. Transfers (Phase 2B Part 2) are not yet implemented.
+ * Read adapter for individual Hedera accounts. Native signing and submission
+ * are handled by the dedicated HBAR send flow.
  */
 export function createHederaAdapter(
   network: HederaNetwork,
@@ -107,7 +107,7 @@ export function createHederaAdapter(
 
     async getBalance(_address: string): Promise<bigint> {
       if (!accountId) return 0n;
-      const ds = createHederaDataSource(accountId);
+      const ds = createHederaDataSource(accountId, network.hedera.chain);
       return ds.getBalance();
     },
 
@@ -117,7 +117,7 @@ export function createHederaAdapter(
 
     async getAllBalances(_address: string): Promise<Map<string, bigint | null>> {
       const asset = assets[0]!;
-      const bal = accountId ? await createHederaDataSource(accountId).getBalance() : 0n;
+      const bal = accountId ? await createHederaDataSource(accountId, network.hedera.chain).getBalance() : 0n;
       return new Map([[asset.id, bal]]);
     },
 
@@ -133,7 +133,7 @@ export function createHederaAdapter(
 
     async getTransactionHistory(_address: string, cursor?: string): Promise<Page<ActivityItem>> {
       if (!accountId) return { items: [] };
-      const ds = createHederaDataSource(accountId);
+      const ds = createHederaDataSource(accountId, network.hedera.chain);
       const res = await ds.getHistory(cursor);
       // Map HederaActivityItem → shared ActivityItem shape.
       const items: ActivityItem[] = res.items.map((i) => ({
@@ -153,26 +153,26 @@ export function createHederaAdapter(
     },
 
     async estimateFee(_intent: TransferIntent): Promise<FeeQuote<Record<string, never>>> {
-      throw unsupported('HBAR transfers are not yet available.');
+      throw unsupported('Use the dedicated HBAR send flow.');
     },
 
     async buildTransaction(
       _intent: TransferIntent,
       _fee: FeeOption & { params: Record<string, never> },
     ): Promise<never> {
-      throw unsupported('HBAR transfers are not yet available.');
+      throw unsupported('Use the dedicated HBAR send flow.');
     },
 
     describe(_unsigned: never): ReviewSummary {
-      throw unsupported('HBAR transfers are not yet available.');
+      throw unsupported('Use the dedicated HBAR send flow.');
     },
 
     async broadcastTransaction(_signed: SignedTx): Promise<string> {
-      throw unsupported('HBAR transfers are not yet available.');
+      throw unsupported('Use the dedicated HBAR send flow.');
     },
 
     async waitForFinal(_hash: string): Promise<TxLookup> {
-      throw unsupported('HBAR transfers are not yet available.');
+      throw unsupported('Use the dedicated HBAR send flow.');
     },
   };
 }

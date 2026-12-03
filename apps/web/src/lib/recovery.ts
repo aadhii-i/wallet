@@ -53,11 +53,19 @@ export async function backupEscrows(): Promise<void> {
 
 /**
  * Moves the seats to this device and restores shares and policies. The share
- * store must be unlocked (vault 'qdShareUnlock') before calling.
+ * store is unlocked only when an escrow needs it. Existing callers may also
+ * unlock it first. Personal-only recovery must not create shared signing data.
  */
-export async function restoreAfterRecovery(): Promise<RestoreReport> {
+export async function restoreAfterRecovery(unlockStorage?: () => Promise<unknown>): Promise<RestoreReport> {
   const api = await getApi();
   const report: RestoreReport = { relinkedWallets: 0, shares: 0, policies: 0, problems: [] };
+
+  let storageReady = false;
+  const prepareStorage = async () => {
+    if (storageReady) return;
+    await unlockStorage?.();
+    storageReady = true;
+  };
 
   try {
     const { relinkedWallets } = await api.relinkSeats(async (p) => (await vault.call('signSeatRelink', p)).signature);
@@ -69,6 +77,7 @@ export async function restoreAfterRecovery(): Promise<RestoreReport> {
 
   try {
     const { escrows } = await api.shareEscrows();
+    if (escrows.length > 0) await prepareStorage();
     for (const e of escrows) {
       try {
         const wallet = await api.sharedWallet(e.walletId);
@@ -93,6 +102,7 @@ export async function restoreAfterRecovery(): Promise<RestoreReport> {
 
   try {
     const { escrows } = await api.policyEscrows();
+    if (escrows.length > 0) await prepareStorage();
     for (const p of escrows) {
       try {
         await vault.call('restoreNativePolicyEscrow', { escrow: p.envelope });

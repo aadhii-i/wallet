@@ -125,15 +125,18 @@ func (r *accountsRepo) Update(ctx context.Context, userID, accountID uuid.UUID, 
 type addressesRepo struct{ pool *pgxpool.Pool }
 
 func (r *addressesRepo) Create(ctx context.Context, a *store.Address) error {
-	_, err := r.pool.Exec(ctx, `INSERT INTO addresses (id, account_id, network_family, address, created_at) VALUES ($1,$2,$3,$4,$5)`,
-		a.ID, a.AccountID, string(a.NetworkFamily), a.Address, a.CreatedAt)
+	if a.NetworkFamily == store.FamilyHedera && a.Network == "" {
+		a.Network = "testnet"
+	}
+	_, err := r.pool.Exec(ctx, `INSERT INTO addresses (id, account_id, network_family, address, created_at, network) VALUES ($1,$2,$3,$4,$5,$6)`,
+		a.ID, a.AccountID, string(a.NetworkFamily), a.Address, a.CreatedAt, a.Network)
 	return mapConflict(err)
 }
 
 func scanAddress(row pgx.Row) (*store.Address, error) {
 	var a store.Address
 	var family string
-	if err := row.Scan(&a.ID, &a.AccountID, &family, &a.Address, &a.CreatedAt); err != nil {
+	if err := row.Scan(&a.ID, &a.AccountID, &family, &a.Address, &a.CreatedAt, &a.Network); err != nil {
 		return nil, mapNotFound(err)
 	}
 	a.NetworkFamily = store.NetworkFamily(family)
@@ -141,7 +144,7 @@ func scanAddress(row pgx.Row) (*store.Address, error) {
 }
 
 func (r *addressesRepo) ListByAccount(ctx context.Context, userID, accountID uuid.UUID) ([]*store.Address, error) {
-	rows, err := r.pool.Query(ctx, `SELECT a.id, a.account_id, a.network_family, a.address, a.created_at
+	rows, err := r.pool.Query(ctx, `SELECT a.id, a.account_id, a.network_family, a.address, a.created_at, a.network
 		FROM addresses a JOIN accounts acc ON acc.id = a.account_id
 		WHERE a.account_id=$1 AND acc.user_id=$2 ORDER BY a.created_at`, accountID, userID)
 	if err != nil {
@@ -163,7 +166,7 @@ func (r *addressesRepo) ListByAccounts(ctx context.Context, userID uuid.UUID, ac
 	if len(accountIDs) == 0 {
 		return nil, nil
 	}
-	rows, err := r.pool.Query(ctx, `SELECT a.id, a.account_id, a.network_family, a.address, a.created_at
+	rows, err := r.pool.Query(ctx, `SELECT a.id, a.account_id, a.network_family, a.address, a.created_at, a.network
 		FROM addresses a JOIN accounts acc ON acc.id = a.account_id
 		WHERE acc.user_id=$1 AND a.account_id = ANY($2) ORDER BY a.created_at`, userID, accountIDs)
 	if err != nil {

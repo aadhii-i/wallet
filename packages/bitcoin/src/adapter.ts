@@ -275,13 +275,19 @@ export class BitcoinAdapter implements BlockchainAdapter<BitcoinUnsignedTx, Bitc
     return txid;
   }
 
-  async waitForFinal(hash: string, opts: { timeoutMs?: number; signal?: AbortSignal } = {}): Promise<TxLookup> {
+  async waitForFinal(
+    hash: string,
+    opts: { timeoutMs?: number; signal?: AbortSignal } = {},
+  ): Promise<TxLookup & { confirmations: number }> {
     const timeoutMs = opts.timeoutMs ?? 30 * 60_000;
     const deadline = Date.now() + timeoutMs;
     for (;;) {
-      if (opts.signal?.aborted) throw new Error('Aborted');
+      if (opts.signal?.aborted) throw new DOMException('Aborted', 'AbortError');
       const tx = await this.dataSource.getTransaction(strip0x(hash));
-      if (tx && tx.status === 'confirmed') return tx;
+      if (
+        tx && tx.status === 'confirmed' && Number.isSafeInteger(tx.confirmations) &&
+        tx.confirmations >= this.network.bitcoin.confirmationsForFinal
+      ) return tx;
       if (tx && (tx.status === 'failed' || tx.status === 'dropped' || tx.status === 'replaced')) return tx;
       if (Date.now() >= deadline) {
         throw new WalletError({
@@ -309,7 +315,7 @@ function sleep(ms: number, signal?: AbortSignal): Promise<void> {
     }, ms);
     const onAbort = () => {
       clearTimeout(timer);
-      reject(new Error('Aborted'));
+      reject(new DOMException('Aborted', 'AbortError'));
     };
     signal?.addEventListener('abort', onAbort, { once: true });
   });

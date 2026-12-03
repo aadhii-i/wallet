@@ -17,11 +17,16 @@ export function WalletModeSwitch({
 }) {
   const styles = (active: boolean) =>
     `flex min-h-12 min-w-0 flex-1 items-center justify-center gap-2 rounded-xl px-2 py-2 text-center text-sm font-semibold transition-colors ${
-      active ? 'bg-primary text-on-primary shadow-sm' : 'text-muted hover:bg-surface-hover hover:text-ink'
+      active
+        ? 'bg-primary text-on-primary shadow-sm'
+        : 'text-muted hover:bg-surface-hover hover:text-ink'
     }`;
   return (
     <div className="mb-4">
-      <nav aria-label="Wallet type" className="flex gap-1 rounded-2xl border border-line bg-sunken p-1">
+      <nav
+        aria-label="Wallet type"
+        className="mx-auto flex max-w-[480px] gap-1 rounded-2xl border border-line bg-sunken p-1"
+      >
         <Link
           href={individualHref}
           onClick={(e) => {
@@ -42,7 +47,8 @@ export function WalletModeSwitch({
           <Link
             href={sharedHref}
             onClick={(event) => {
-              if (mode === 'shared' && window.location.pathname === '/shared') event.preventDefault();
+              if (mode === 'shared' && window.location.pathname === '/shared')
+                event.preventDefault();
             }}
             aria-current={mode === 'shared' ? 'page' : undefined}
             className={styles(mode === 'shared')}
@@ -52,6 +58,13 @@ export function WalletModeSwitch({
           </Link>
         )}
       </nav>
+      {!sending && (
+        <p className="mt-2 text-center text-xs text-muted">
+          {mode === 'individual'
+            ? 'You approve your own payments.'
+            : 'Your group approves payments together.'}
+        </p>
+      )}
       {sending && (
         <p role="note" className="mt-2 text-xs text-muted">
           Finish or cancel this send before switching wallet type.

@@ -60,7 +60,7 @@ export function SendFlow() {
   // Bitcoin payloads are PSBTs, and its review screen prices in sat/vB, so it has
   // its own flow. Both branches share the same worker confirmation model.
   if (network.family === 'bitcoin') return <BitcoinSendFlow network={network} />;
-  if (network.family === 'hedera') return <HederaSendFlow />;
+  if (network.family === 'hedera') return <HederaSendFlow key={network.id} chain={network.hedera.chain} />;
   if (network.family === 'evm') return <EvmSendFlow network={network} />;
   return null;
 }
@@ -716,7 +716,7 @@ function ReviewAndSend(props: {
           )}
           <RiskList findings={findings} acks={acks} onAck={(code) => setAcks((a) => ({ ...a, [code]: !a[code] }))} />
 
-          <div className="mt-auto grid grid-cols-2 gap-3 pt-4">
+          <div className="sticky bottom-0 z-20 mt-auto grid grid-cols-2 gap-3 bg-canvas/95 pb-[calc(12px+env(safe-area-inset-bottom))] pt-4 backdrop-blur">
             <Button variant="secondary" size="lg" onClick={() => router.push('/home')}>
               Reject
             </Button>

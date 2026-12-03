@@ -84,7 +84,7 @@ export function GasServiceSection() {
   if (!chains.length || !cs || chainId === null) {
     return (
       <p className="px-4 py-3.5 text-sm text-subtle">
-        No gas service account is configured on this server. An operator sets one per network in the API’s secret configuration (RELAYER_PRIVATE_KEY_&lt;chainId&gt;).
+        Shared EVM transaction submission is unavailable. The service operator needs to enable the network fee service. Your wallet keys and funds remain under their existing control.
       </p>
     );
   }
@@ -111,7 +111,7 @@ export function GasServiceSection() {
         )}
       </div>
       <p className="mb-2 text-[13px] text-muted">
-        QD Wallet’s gas-paying relayer for {networkLabel(cs.chainId)}. It is shared by every shared wallet on this network and pays blockchain execution fees;
+        Chamelo’s gas-paying relayer for {networkLabel(cs.chainId)}. It is shared by every shared wallet on this network and pays blockchain execution fees;
         the shared smart account pays the transfer amounts. This is not your personal wallet.
       </p>
       <dl>
@@ -291,7 +291,7 @@ function FundSheet({ open, onOpenChange, cs, onRefresh }: { open: boolean; onOpe
       ) : (
         <div className="text-sm">
           <p className="mb-3">
-            Send {symbol} to this address to fund QD Wallet’s gas service account. This account pays blockchain execution fees for shared-wallet transactions.
+            Send {symbol} to this address to fund Chamelo’s gas service account. This account pays blockchain execution fees for shared-wallet transactions.
           </p>
           <div className="mx-auto mb-3 h-48 w-48 rounded-2xl bg-white p-2 ring-1 ring-line">
             {qr && <img src={qr} alt={`QR code for ${address}`} className="h-full w-full" />}
@@ -304,7 +304,7 @@ function FundSheet({ open, onOpenChange, cs, onRefresh }: { open: boolean; onOpe
             <li>
               Network: <strong>{networkLabel(cs.chainId)}</strong> (chain ID {cs.chainId}). Send only {symbol} on this network; funds sent on another network will not arrive here.
             </li>
-            <li>This is an ordinary blockchain transfer from any external wallet you control. It is not an internal top-up, and QD Wallet never moves funds from your personal wallet for it.</li>
+            <li>This is an ordinary blockchain transfer from any external wallet you control. It is not an internal top-up, and Chamelo never moves funds from your personal wallet for it.</li>
             <li>Gas is paid by this account; the shared smart account still needs its own balance for the transfer amounts.</li>
             {cs.shortfallWei && cs.shortfallWei !== '0' && (
               <li>

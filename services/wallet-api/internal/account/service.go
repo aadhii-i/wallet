@@ -204,6 +204,13 @@ func normalizeBtcAddress(address string) string {
 // mirror is the HederaAccountVerifier — typically *hedera.Service, but kept
 // as an interface so this package does not import the hedera package.
 func (s *Service) RegisterHederaAddress(ctx context.Context, userID, accountID uuid.UUID, hederaAccountID, hexPubKey string, mirror HederaAccountVerifier) (*store.Address, error) {
+	return s.RegisterHederaNetworkAddress(ctx, userID, accountID, hederaAccountID, hexPubKey, "testnet", mirror)
+}
+
+func (s *Service) RegisterHederaNetworkAddress(ctx context.Context, userID, accountID uuid.UUID, hederaAccountID, hexPubKey, network string, mirror HederaAccountVerifier) (*store.Address, error) {
+	if network != "mainnet" && network != "testnet" {
+		return nil, errors.New("invalid Hedera network")
+	}
 	if _, err := s.store.Accounts().Get(ctx, userID, accountID); err != nil {
 		return nil, err
 	}
@@ -218,6 +225,7 @@ func (s *Service) RegisterHederaAddress(ctx context.Context, userID, accountID u
 		ID:            id,
 		AccountID:     accountID,
 		NetworkFamily: store.FamilyHedera,
+		Network:       network,
 		Address:       hederaAccountID,
 		CreatedAt:     time.Now().UTC(),
 	}
