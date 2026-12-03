@@ -445,6 +445,20 @@ chameleon model or live transaction evidence is added by this correction.
 
 **Next:** Review this integration candidate and its evidence before authorizing a main merge.
 
+### 2026-12-03 — Visible Hedera setup for unlinked individual accounts
+
+**Problem:** Account creation was difficult to discover inside an advanced section of Receive.
+
+**Delivered:** A conditional Home setup prompt and a first-position account-creation option, alongside existing-account linking.
+
+**Contribution boundary:** Individual wallet presentation only; existing signing, payer approval, ownership and shared-wallet protocols are unchanged.
+
+**Validation:** See the [Hedera setup change record](../changes/2026-12-03-hedera-setup-entry.md) for build and phone/desktop checks.
+
+**Limitations:** Creating an account still needs an external funded payer and explicit approval. Automated UI fixtures do not establish live account-creation results.
+
+**Next:** Review the new setup entry on the local preview before any explicitly authorized live creation test.
+
 ## Entry format for subsequent milestones
 
 Use a dated heading and the same six fields: Problem, Delivered, Contribution

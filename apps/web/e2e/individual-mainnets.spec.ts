@@ -108,13 +108,17 @@ test('individual mainnets: selection, receive addresses and isolated Hedera acco
     await page.getByRole('button', { name: 'Close', exact: true }).click();
   }
   await select(page, /^Hedera HBAR$/);
-  await page.getByRole('button', { name: 'Receive', exact: true }).click();
+  await expect(page.getByRole('region', { name: 'Hedera account setup' })).toBeVisible();
+  await page.getByRole('button', { name: 'Create or link account', exact: true }).click();
+  await expect(page.getByText('Create a new Hedera account', { exact: true })).toBeVisible();
   await page.getByPlaceholder('0.0.12345', { exact: true }).fill('0.0.123');
   await page.getByRole('button', { name: 'Link account', exact: true }).click();
   await expect(page.getByRole('img', { name: 'QR code for 0.0.123', exact: true })).toBeVisible();
   await page.getByRole('button', { name: 'Close', exact: true }).click();
+  await expect(page.getByRole('region', { name: 'Hedera account setup' })).toHaveCount(0);
   await select(page, /^Hedera Testnet/);
-  await page.getByRole('button', { name: 'Receive', exact: true }).click();
+  await expect(page.getByRole('region', { name: 'Hedera account setup' })).toBeVisible();
+  await page.getByRole('button', { name: 'Create or link account', exact: true }).click();
   await expect(page.getByText('No Hedera Account ID linked', { exact: true })).toBeVisible();
   await page.getByPlaceholder('0.0.12345', { exact: true }).fill('0.0.456');
   await page.getByRole('button', { name: 'Link account', exact: true }).click();
@@ -124,6 +128,7 @@ test('individual mainnets: selection, receive addresses and isolated Hedera acco
   await page.getByRole('button', { name: 'Receive', exact: true }).click();
   await expect(page.getByRole('img', { name: 'QR code for 0.0.123', exact: true })).toBeVisible();
   await page.getByRole('button', { name: 'Close', exact: true }).click();
+  await expect(page.getByRole('region', { name: 'Hedera account setup' })).toHaveCount(0);
   expect(registrations).toEqual(['mainnet', 'testnet']);
   await page.getByRole('link', { name: 'Send', exact: true }).click();
   await expect(page.getByText('Hedera Mainnet · real HBAR', { exact: true })).toBeVisible();

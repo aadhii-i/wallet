@@ -92,10 +92,11 @@ test('asset inspection, focused payment review, desktop space and Hedera guidanc
   await page.getByRole('button', { name: 'Reject', exact: true }).click();
   await page.getByRole('button', { name: /Network: / }).click();
   await page.getByRole('option', { name: /^Hedera HBAR$/ }).click();
-  await page.getByRole('button', { name: 'Receive', exact: true }).click();
+  await expect(page.getByRole('region', { name: 'Hedera account setup' })).toBeVisible();
+  await page.getByRole('button', { name: 'Create or link account', exact: true }).click();
   await expect(page.getByLabel('Account ID', { exact: true })).toBeVisible();
   await expect(page.getByPlaceholder('Payer private key', { exact: true })).not.toBeVisible();
-  await page.getByText('Advanced: create using a separate payer', { exact: true }).click();
+  await page.getByText('Create a new Hedera account', { exact: true }).click();
   await expect(page.getByPlaceholder('Payer private key', { exact: true })).toBeVisible();
   await page.getByRole('button', { name: 'Close', exact: true }).click();
   await navigate(page, 'Settings');

@@ -2,7 +2,8 @@
 import { useState } from 'react';
 import Link from 'next/link';
 import { AnimatePresence, motion } from 'motion/react';
-import { ShieldAlert } from 'lucide-react';
+import { ShieldAlert, Wallet } from 'lucide-react';
+import { Button } from '@/components/ui/button';
 import { WalletHeader } from '@/components/wallet/header';
 import { ActionRow, BalanceHero } from '@/components/wallet/balance';
 import { AssetDetails } from '@/components/wallet/asset-details';
@@ -22,6 +23,8 @@ export default function HomePage() {
   const [assetId, setAssetId] = useState<string | null>(null);
   const [receive, setReceive] = useState(false);
   const backedUp = useSession((s) => s.backedUp);
+  // Account links belong to the selected HD account and Hedera ledger.
+  const needsHederaSetup = network.family === 'hedera' && !!account && !address;
 
   return (
     <>
@@ -47,6 +50,20 @@ export default function HomePage() {
           </motion.div>
         )}
       </AnimatePresence>
+      {needsHederaSetup && (
+        <section aria-label="Hedera account setup" className="mt-5 flex flex-col gap-4 rounded-3xl border border-line bg-surface p-5 sm:flex-row sm:items-center sm:p-6">
+          <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-primary-soft text-primary" aria-hidden>
+            <Wallet size={23} />
+          </span>
+          <div className="min-w-0 flex-1">
+            <h2 className="font-semibold">Set up your Hedera account</h2>
+            <p className="mt-1 text-sm text-muted">
+              Create a new account or link an existing one for {account?.name} on {network.name} to send and receive HBAR.
+            </p>
+          </div>
+          <Button onClick={() => setReceive(true)} className="shrink-0">Create or link account</Button>
+        </section>
+      )}
       <div className="mt-5 grid items-start gap-6 lg:grid-cols-[minmax(0,1.15fr)_minmax(0,1fr)]">
         <section className="min-w-0 rounded-3xl border border-line bg-surface px-4 sm:px-6">
           <motion.div

@@ -385,7 +385,7 @@ export function ReceiveSheet({
             <div className="rounded-2xl bg-sunken px-4 py-4 text-sm text-muted text-center space-y-1">
               <p className="font-semibold text-ink">No Hedera Account ID linked</p>
               <p>
-                Link a {hederaChain === 'mainnet' ? 'Mainnet' : 'Testnet'} account controlled by
+                Create or link a {hederaChain === 'mainnet' ? 'Mainnet' : 'Testnet'} account controlled by
                 this wallet before receiving HBAR. An unrelated existing Hedera account cannot be
                 linked.
               </p>
@@ -394,55 +394,6 @@ export function ReceiveSheet({
                 recovery phrase or private key in the account ID field.
               </p>
             </div>
-            {walletPubKey && (
-              <details className="rounded-2xl border border-line px-4 py-3 text-left text-sm">
-                <summary className="cursor-pointer font-medium">
-                  How to create a matching account
-                </summary>
-                <p className="my-3 text-muted">
-                  Give this public key to the service or person creating your Hedera account. A
-                  public key can be shared; your recovery phrase must remain private. After
-                  creation, enter the account ID below.
-                </p>
-                <p className="font-semibold">Your wallet&apos;s Hedera public key</p>
-                <div className="mt-2 flex items-center gap-2">
-                  <span className="min-w-0 flex-1 break-all font-mono text-xs">{walletPubKey}</span>
-                  <CopyButton value={walletPubKey} />
-                </div>
-              </details>
-            )}
-            <label htmlFor="hedera-link-id" className="block text-left text-sm font-medium">
-              Account ID
-            </label>
-            <input
-              type="text"
-              id="hedera-link-id"
-              value={hederaInput}
-              onChange={(e) => setHederaInput(e.target.value)}
-              placeholder="0.0.12345"
-              className="w-full rounded-2xl border border-line bg-surface px-4 py-3 font-mono text-sm outline-none focus:border-primary"
-            />
-            <Button
-              block
-              disabled={!validateHederaAccountId(hederaInput.trim()) || hederaRegistering}
-              loading={hederaRegistering}
-              onClick={registerHederaAccount}
-            >
-              Link account
-            </Button>
-            {network.faucetUrl && (
-              <p className="text-center text-xs text-muted">
-                Need a Testnet account?{' '}
-                <a
-                  href={network.faucetUrl}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="text-primary hover:underline inline-flex items-center gap-1"
-                >
-                  Get one free <ExternalLink size={11} />
-                </a>
-              </p>
-            )}
             <details
               className="rounded-2xl border border-line px-4 py-4 text-left text-sm"
               onToggle={(event) => {
@@ -454,12 +405,12 @@ export function ReceiveSheet({
               }}
             >
               <summary className="cursor-pointer font-medium">
-                Advanced: create using a separate payer
+                Create a new Hedera account
               </summary>
               <p className="my-3 text-muted">
                 This option needs the private key of another funded account. Only use an account you
                 control. Its key authorizes the creation fee and any initial funding. Linking an
-                existing matching account above does not require a private key.
+                existing matching account below does not require a private key.
               </p>
               {!creationReviewed ? (
                 <div className="space-y-3">
@@ -541,6 +492,57 @@ export function ReceiveSheet({
                 </div>
               )}
             </details>
+            <h3 className="pt-2 text-left font-semibold">Link an existing account</h3>
+            {walletPubKey && (
+              <details className="rounded-2xl border border-line px-4 py-3 text-left text-sm">
+                <summary className="cursor-pointer font-medium">
+                  How to create a matching account
+                </summary>
+                <p className="my-3 text-muted">
+                  Give this public key to the service or person creating your Hedera account. A
+                  public key can be shared; your recovery phrase must remain private. After
+                  creation, enter the account ID below.
+                </p>
+                <p className="font-semibold">Your wallet&apos;s Hedera public key</p>
+                <div className="mt-2 flex items-center gap-2">
+                  <span className="min-w-0 flex-1 break-all font-mono text-xs">{walletPubKey}</span>
+                  <CopyButton value={walletPubKey} />
+                </div>
+              </details>
+            )}
+            <label htmlFor="hedera-link-id" className="block text-left text-sm font-medium">
+              Account ID
+            </label>
+            <input
+              type="text"
+              id="hedera-link-id"
+              value={hederaInput}
+              onChange={(e) => setHederaInput(e.target.value)}
+              placeholder="0.0.12345"
+              className="w-full rounded-2xl border border-line bg-surface px-4 py-3 font-mono text-sm outline-none focus:border-primary"
+            />
+            <Button
+              block
+              disabled={!validateHederaAccountId(hederaInput.trim()) || hederaRegistering}
+              loading={hederaRegistering}
+              onClick={registerHederaAccount}
+            >
+              Link account
+            </Button>
+            {network.faucetUrl && (
+              <p className="text-center text-xs text-muted">
+                Need a Testnet account?{' '}
+                <a
+                  href={network.faucetUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="text-primary hover:underline inline-flex items-center gap-1"
+                >
+                  Get one free <ExternalLink size={11} />
+                </a>
+              </p>
+            )}
+
             <div className="space-y-2">
               {' '}
               {createdAccount && createdAccount.hdIndex === account.index && (
