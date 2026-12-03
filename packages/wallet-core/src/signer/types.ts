@@ -51,10 +51,9 @@ export type SigningPayload =
   | {
       /** Hedera native HBAR transfer. The KeyWorker signs the serialized bytes. */
       kind: 'hedera-transfer';
-      network?: 'mainnet' | 'testnet';
-      /** Hedera Account ID of the sender, e.g. '0.0.12345'. */
+      /** Hedera Testnet Account ID of the sender, e.g. '0.0.12345'. */
       fromAccountId: string;
-      /** Hedera Account ID of the recipient. */
+      /** Hedera Testnet Account ID of the recipient. */
       toAccountId: string;
       /** Transfer amount in tinybars as a decimal string (avoids bigint serialisation issues). */
       amountTinybars: string;
@@ -66,12 +65,9 @@ export type SigningPayload =
        *  with the payer key (required) and optionally with the new account's
        *  derived wallet key (proof of intent). Neither key is cached or returned. */
       kind: 'hedera-account-create';
-      network?: 'mainnet' | 'testnet';
-      walletPublicKeyHex?: string;
-      initialBalanceTinybars?: string;
       /** Serialised AccountCreateTransaction bytes, base64-encoded, for the KeyWorker to sign. */
       transactionBytes: string;
-      /** Hedera Account ID of the fee payer, e.g. '0.0.11427910'. */
+      /** Hedera Testnet Account ID of the fee payer, e.g. '0.0.11427910'. */
       payerAccountId: string;
       /** Payer's raw private-key hex. Used only inside this signing call, then wiped. */
       payerPrivateKeyHex: string;

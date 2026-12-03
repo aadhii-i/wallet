@@ -27,10 +27,10 @@ export function hashPayload(payload: SigningPayload): Hex {
           payload.review.changeIndex ?? null, payload.review.inputChanges] : null]);
       break;
     case 'hedera-transfer':
-      canonical = `hedera-transfer|${payload.network ?? 'testnet'}|${payload.fromAccountId}|${payload.toAccountId}|${payload.amountTinybars}|${payload.transactionBytes}`;
+      canonical = `hedera-transfer|${payload.fromAccountId}|${payload.toAccountId}|${payload.amountTinybars}|${payload.transactionBytes}`;
       break;
     case 'hedera-account-create':
-      canonical = `hedera-account-create|${payload.network ?? 'testnet'}|${payload.payerAccountId}|${payload.transactionBytes}|${payload.walletHdIndex}`;
+      canonical = `hedera-account-create|${payload.payerAccountId}|${payload.transactionBytes}|${payload.walletHdIndex}`;
       break;
     default: {
       const exhaustive: never = payload;

@@ -307,13 +307,6 @@ export const BITCOIN_NETWORKS: readonly BitcoinNetwork[] = [
 
 export const HEDERA_NETWORKS: readonly HederaNetwork[] = [
   {
-    id: 'hedera-mainnet', family: 'hedera', name: 'Hedera', shortName: 'Hedera', kind: 'mainnet',
-    nativeCurrency: { symbol: 'HBAR', name: 'HBAR', decimals: 8, priceRef: 'hedera-hashgraph' },
-    explorer: { name: 'HashScan', txUrl: h => `https://hashscan.io/mainnet/transaction/${h}`, addressUrl: a => `https://hashscan.io/mainnet/account/${a}` },
-    accent: 'hedera',
-    hedera: { chain: 'mainnet', coinType: 3030, mirrorNodeUrl: 'https://mainnet-public.mirrornode.hedera.com/api/v1', networkName: 'mainnet', blockTimeMs: 3000, confirmationsForFinal: 1, feeWarningTinybars: '100000000' },
-  },
-  {
     id: 'hedera-testnet',
     family: 'hedera',
     name: 'Hedera Testnet',

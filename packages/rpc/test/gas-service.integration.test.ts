@@ -17,8 +17,6 @@ async function client(): Promise<ApiClient> {
   return new ApiClient({
     baseUrl: API!, clientType: 'mobile', platform: 'android', expectedOrigin: 'app:qdwallet',
     deviceKey: webCryptoDeviceKey(await generateDeviceKeyPair()), freshDevice: true,
-    // This read-only fixture intentionally registers a fresh test account.
-    resolveAccount: (client) => client.registerAccount(),
     tokenStore: { get: async () => tokens, set: async (t) => void (tokens = t) },
   });
 }

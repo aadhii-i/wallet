@@ -14,10 +14,10 @@ const WALLET_NAME = 'Family vault';
 /** Same steps as e2e/wallet.spec.ts: create a fresh local wallet and open it. */
 async function createLocalWallet(page: Page) {
   await page.goto('/');
-  await expect(page.getByRole('heading', { name: 'A multi-chain wallet. Built to adapt.' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Welcome to QD Wallet' })).toBeVisible();
   await page.getByRole('link', { name: 'Create a new wallet' }).click();
 
-  await page.getByLabel(/must keep my recovery phrase/).check();
+  await page.getByLabel(/cannot recover my recovery phrase/).check();
   await page.getByRole('button', { name: 'Continue' }).click();
 
   await page.getByLabel('New password', { exact: true }).fill(PASSWORD);
@@ -60,7 +60,7 @@ async function newParticipant(browser: Browser): Promise<Page> {
 
 const proposalCard = (page: Page): Locator => page.getByRole('article', { name: new RegExp(`^Proposal: 1 ETH to ${RECIPIENT}$`, 'i') });
 
-const keyCard = (page: Page): Locator => page.getByRole('region', { name: 'Group signing security' });
+const keyCard = (page: Page): Locator => page.getByRole('region', { name: 'Threshold key' });
 
 test('five participants reach a 3-of-5 approval threshold, then provision a 3-of-5 Threshold Raccoon key', async ({ browser }) => {
   // --- P1 creates the shared wallet ---
@@ -132,7 +132,7 @@ test('five participants reach a 3-of-5 approval threshold, then provision a 3-of
   await form.getByRole('button', { name: 'Review payment' }).click();
   await expect(p1.getByText('This transaction requires approval from 3 of 5 participants.')).toBeVisible();
   await expect(p1.getByText(/requires approval from 3 of 5 participants/)).toBeVisible();
-  await p1.getByRole('button', { name: 'Propose payment' }).click();
+  await p1.getByRole('button', { name: 'Create payment request' }).click();
 
   const card1 = proposalCard(p1);
   await expect(card1).toBeVisible();
@@ -194,9 +194,9 @@ test('five participants reach a 3-of-5 approval threshold, then provision a 3-of
   for (const page of all) await openSharedTask(page, 'sw-setup');
   // ===== Threshold Raccoon key generation (trusted dealer = P1's browser) =====
   for (const page of all) await expect(keyCard(page).getByText('Status: Not initialized')).toBeVisible();
-  await expect(keyCard(p2).getByText('Waiting for the owner to start security setup.')).toBeVisible();
-  await expect(keyCard(p2).getByRole('button', { name: 'Start security setup' })).toHaveCount(0);
-  await keyCard(p1).getByRole('button', { name: 'Start security setup' }).click();
+  await expect(keyCard(p2).getByText('Waiting for the owner to start key generation.')).toBeVisible();
+  await expect(keyCard(p2).getByRole('button', { name: 'Start key generation' })).toHaveCount(0);
+  await keyCard(p1).getByRole('button', { name: 'Start key generation' }).click();
 
   // Each participant's own browser creates its receiving key (in the key worker) and registers it.
   for (const page of all) {

@@ -18,9 +18,6 @@ async function newUser(): Promise<ApiClient> {
     expectedOrigin: 'app:qdwallet',
     deviceKey: webCryptoDeviceKey(await generateDeviceKeyPair()),
     freshDevice: true,
-    // These fixtures intentionally create independent users; recovery never
-    // falls back to implicit registration in production (ADR 0025).
-    resolveAccount: (client) => client.registerAccount(),
     tokenStore: { get: async () => tokens, set: async (t) => void (tokens = t) },
   });
 }

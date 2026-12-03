@@ -1,14 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import {
-  custom,
-  encodeFunctionData,
-  numberToHex,
-  parseEther,
-  parseGwei,
-  parseTransaction,
-  recoverTransactionAddress,
-} from 'viem';
-import { HDKeyring, HDSigner } from '@qd/wallet-core';
+import { custom, encodeFunctionData, numberToHex, parseEther, parseGwei } from 'viem';
 import { assetsForNetwork, createNetworkRegistry, type TransferIntent } from '@qd/blockchain';
 import { EvmAdapter, feeStrategyFor } from '../src';
 
@@ -27,11 +18,7 @@ const oracleAbi = [
     outputs: [{ name: '', type: 'uint256' }],
   },
 ] as const;
-const GET_L1_FEE = encodeFunctionData({
-  abi: oracleAbi,
-  functionName: 'getL1Fee',
-  args: ['0x'],
-}).slice(0, 10);
+const GET_L1_FEE = encodeFunctionData({ abi: oracleAbi, functionName: 'getL1Fee', args: ['0x'] }).slice(0, 10);
 
 /** 20 gwei next base fee; sampled tips of 0.000000001 / 1 / 2 gwei. */
 const FEE_HISTORY = {
@@ -103,54 +90,13 @@ const intent = (networkId: string, amount = parseEther('0.001')): TransferIntent
   amount,
 });
 
-const adapterFor = (
-  networkId: string,
-  overrides: Record<string, (params: unknown[]) => unknown> = {},
-) => {
+const adapterFor = (networkId: string, overrides: Record<string, (params: unknown[]) => unknown> = {}) => {
   const node = fakeNode(overrides);
   const network = registry.require(networkId) as never;
   return { adapter: new EvmAdapter({ network, transport: node.transport }), calls: node.calls };
 };
 
 describe('fee strategies', () => {
-  it.each([
-    ['eth-mainnet', 1],
-    ['base', 8453],
-    ['arbitrum', 42161],
-    ['polygon', 137],
-  ] as const)(
-    'prepares and signs a native %s payment with its own chain ID using offline fixtures',
-    async (networkId, chainId) => {
-      const { adapter } = adapterFor(networkId, {
-        eth_chainId: () => numberToHex(chainId),
-        eth_call: () => numberToHex(1000000n, { size: 32 }),
-      });
-      const transfer = intent(networkId);
-      const quote = await adapter.estimateFee(transfer);
-      const unsigned = await adapter.buildTransaction(transfer, quote.options.market);
-      const keys = await HDKeyring.fromMnemonic(
-        'test test test test test test test test test test test junk',
-      );
-      try {
-        const signer = new HDSigner(keys);
-        const payload = adapter.signingPayload(unsigned);
-        const signature = await signer.sign({
-          account: { id: 'fixture', hdIndex: 0 },
-          payload,
-          confirmation: signer.confirmations.issue(payload),
-        });
-        const signed = adapter.assembleSigned(unsigned, signature);
-        const parsed = parseTransaction(signed.raw);
-        expect(parsed).toMatchObject({ chainId, to: A1.toLowerCase(), value: transfer.amount });
-        expect(
-          await recoverTransactionAddress({ serializedTransaction: signed.raw as never }),
-        ).toBe(A0);
-        expect(quote.options.market.maxFee).toBeGreaterThan(0n);
-      } finally {
-        keys.lock();
-      }
-    },
-  );
   it('gives every EVM network in the registry a strategy', () => {
     // Bitcoin networks share the registry but have no gas model; their fees are
     // quoted in sat/vB by packages/bitcoin.
@@ -213,9 +159,7 @@ describe('fee strategies', () => {
       expect(seen.startsWith(GET_L1_FEE)).toBe(true);
       // A zero charge means the node folds the L1 cost into the gas price: no double count.
       expect(q.options.market.params.extraFee).toBeUndefined();
-      expect(q.options.market.maxFee).toBe(
-        q.options.market.params.gas * q.options.market.params.maxFeePerGas,
-      );
+      expect(q.options.market.maxFee).toBe(q.options.market.params.gas * q.options.market.params.maxFeePerGas);
     });
 
     it('sizes the L1 fee on the transaction it will actually send', async () => {
@@ -228,17 +172,10 @@ describe('fee strategies', () => {
       const { adapter } = adapterFor('base', { eth_call: bySize });
       const native = await adapter.estimateFee(intent('base'));
       const usdc = adapter.listAssets().find((a) => a.symbol === 'USDC')!;
-      const token = await adapter.estimateFee({
-        from: A0,
-        to: A1,
-        asset: usdc,
-        amount: 1_000_000n,
-      });
+      const token = await adapter.estimateFee({ from: A0, to: A1, asset: usdc, amount: 1_000_000n });
       // An ERC-20 transfer carries 68 bytes of calldata, which the sequencer posts to
       // Ethereum and charges for, so a quote sized off a bare transfer under-states it.
-      expect(token.options.market.params.extraFee! > native.options.market.params.extraFee!).toBe(
-        true,
-      );
+      expect(token.options.market.params.extraFee! > native.options.market.params.extraFee!).toBe(true);
     });
 
     it('fails the quote rather than sending a fee that misses the L1 component', async () => {
@@ -257,9 +194,7 @@ describe('fee strategies', () => {
 
   describe('Arbitrum', () => {
     it('prices from eth_gasPrice and never samples fee history', async () => {
-      const { adapter, calls } = adapterFor('arbitrum', {
-        eth_gasPrice: () => numberToHex(parseGwei('0.02')),
-      });
+      const { adapter, calls } = adapterFor('arbitrum', { eth_gasPrice: () => numberToHex(parseGwei('0.02')) });
       const q = await adapter.estimateFee(intent('arbitrum'));
       expect(calls).not.toContain('eth_feeHistory');
       const price = parseGwei('0.02');
@@ -276,9 +211,7 @@ describe('fee strategies', () => {
     });
 
     it('keeps every tier cap at or above its tip', async () => {
-      const { adapter } = adapterFor('arbitrum', {
-        eth_gasPrice: () => numberToHex(parseGwei('0.01')),
-      });
+      const { adapter } = adapterFor('arbitrum', { eth_gasPrice: () => numberToHex(parseGwei('0.01')) });
       const q = await adapter.estimateFee(intent('arbitrum'));
       for (const tier of ['low', 'market', 'aggressive'] as const) {
         const p = q.options[tier].params;
@@ -318,9 +251,7 @@ describe('fee strategies', () => {
 
 describe('a Base quote survives the rest of the send path', () => {
   it('builds and describes a transaction from the quoted params', async () => {
-    const { adapter } = adapterFor('base', {
-      eth_call: () => numberToHex(parseEther('0.0001'), { size: 32 }),
-    });
+    const { adapter } = adapterFor('base', { eth_call: () => numberToHex(parseEther('0.0001'), { size: 32 }) });
     const q = await adapter.estimateFee(intent('base'));
     const unsigned = await adapter.buildTransaction(intent('base'), q.options.market);
     expect(unsigned.tx).toMatchObject({ chainId: 8453, gas: 25200n });

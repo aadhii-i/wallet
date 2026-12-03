@@ -11,17 +11,11 @@ import { AccountSheet } from './account-sheet';
 import { NetworkSheet, NetworkDot } from './network-sheet';
 import { ReceiveSheet } from './receive-sheet';
 import { t } from '../ui/motion';
-import { useHederaMainnetReadiness } from '@/lib/use-hedera-mainnet-readiness';
-import { useBitcoinReadiness } from '@/lib/use-bitcoin-readiness';
 
 export function WalletHeader() {
   const account = useSelectedAccount();
   const address = useAccountAddress();
   const network = useNetwork();
-  const bitcoin = useBitcoinReadiness(network.family === 'bitcoin' ? network.bitcoin.chain : undefined);
-  const hederaMainnet = network.family === 'hedera' && network.hedera.chain === 'mainnet';
-  const hedera = useHederaMainnetReadiness(hederaMainnet ? address : undefined, account?.index);
-  const canReceive = (network.family !== 'bitcoin' || bitcoin.ready) && (!hederaMainnet || hedera.ready);
   const [sheet, setSheet] = useState<'account' | 'network' | 'receive' | null>(null);
   const [menu, setMenu] = useState(false);
   const router = useRouter();
@@ -39,7 +33,7 @@ export function WalletHeader() {
         <ChevronDown size={14} className="shrink-0 text-subtle" />
       </button>
 
-      <div className="flex min-w-0 flex-1 flex-col items-center">
+      <div className="flex min-w-0 flex-col items-center">
         <button
           type="button"
           onClick={() => setSheet('account')}
@@ -54,14 +48,12 @@ export function WalletHeader() {
           </AnimatePresence>
           <ChevronDown size={16} className="shrink-0 text-subtle" />
         </button>
-        {address && canReceive && (
-          <div className="-mt-0.5 flex max-w-full items-center whitespace-nowrap text-xs text-subtle">
-            <span className="truncate font-mono">{shortAddress(address, network.family === 'bitcoin' ? 6 : 4, 4)}</span>
+        {address && (
+          <div className="-mt-0.5 flex items-center text-xs text-subtle">
+            <span className="font-mono">{shortAddress(address, network.family === 'bitcoin' ? 8 : 6, 6)}</span>
             <CopyButton value={address} className="h-7 w-7" />
           </div>
         )}
-        {network.family === 'bitcoin' && !canReceive && <span role="status" className="text-xs text-subtle">{bitcoin.isFetching ? 'Checking network…' : 'Bitcoin connection unavailable'}</span>}
-        {hederaMainnet && address && !hedera.ready && <span role="status" className="text-xs text-subtle">{hedera.isFetching ? 'Checking mainnet account…' : 'Mainnet account unavailable'}</span>}
       </div>
 
       <div className="relative flex w-[38%] justify-end">
@@ -101,7 +93,7 @@ export function WalletHeader() {
 
       <AccountSheet open={sheet === 'account'} onOpenChange={(o) => setSheet(o ? 'account' : null)} />
       <NetworkSheet open={sheet === 'network'} onOpenChange={(o) => setSheet(o ? 'network' : null)} />
-      <ReceiveSheet key={network.id} open={sheet === 'receive'} onOpenChange={(o) => setSheet(o ? 'receive' : null)} />
+      <ReceiveSheet open={sheet === 'receive'} onOpenChange={(o) => setSheet(o ? 'receive' : null)} />
     </header>
   );
 }

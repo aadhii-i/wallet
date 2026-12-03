@@ -1,7 +1,4 @@
 'use client';
-import type { HederaChain } from '@qd/blockchain';
-import { hederaNetwork, hederaMirror, hederaMemo } from './hedera-network';
-import { getApi } from './api';
 import {
   AccountCreateTransaction,
   AccountId,
@@ -60,7 +57,6 @@ export function isValidHederaAccountId(id: string): boolean {
 // ---------------------------------------------------------------------------
 
 export interface HederaTransferParams {
-  network?: HederaChain;
   fromAccountId: string;
   toAccountId: string;
   amountTinybars: bigint;
@@ -122,7 +118,7 @@ function base64ToBytes(b64: string): Uint8Array {
 // ---------------------------------------------------------------------------
 
 /**
- * Builds, signs (via KeyWorker), and submits a native HBAR transfer on the selected Hedera ledger.
+ * Builds, signs (via KeyWorker), and submits a native HBAR transfer on Hedera Testnet.
  *
  * The private key never leaves the KeyWorker. This function:
  *   1. Validates inputs.
@@ -137,8 +133,6 @@ export async function buildAndSubmitHbarTransfer(
   params: HederaTransferParams,
 ): Promise<HederaTransferResult> {
   const { fromAccountId, toAccountId, amountTinybars, hdIndex, accountApiId } = params;
-  const network = params.network ?? 'testnet';
-  hederaNetwork(network);
 
   // Input validation — these also run in the worker, but front-loading them
   // gives a fast error before any worker or network call.
@@ -155,19 +149,12 @@ export async function buildAndSubmitHbarTransfer(
     throw new Error('fromAccountId and toAccountId must differ');
   }
 
-  if (network === 'mainnet') {
-    const { publicKey } = await vault.call('hederaPublicKey', { index: hdIndex });
-    await verifyHederaAccountOwnership(fromAccountId, publicKey, hederaMirror(network));
-  }
-
   // Build an operator-less TransferTransaction and freeze it.
   // Use String(bigint) for Hbar.fromTinybars to avoid Number(bigint) precision loss above 2^53-1.
   const tx = new TransferTransaction()
     .addHbarTransfer(AccountId.fromString(fromAccountId), Hbar.fromTinybars(String(-amountTinybars)))
     .addHbarTransfer(AccountId.fromString(toAccountId), Hbar.fromTinybars(String(amountTinybars)))
     .setNodeAccountIds([new AccountId(3)])
-    .setMaxTransactionFee(Hbar.fromTinybars('1000000'))
-    .setTransactionMemo(hederaMemo(network))
     .setTransactionId(TransactionId.generate(AccountId.fromString(fromAccountId)))
     .freeze();
 
@@ -176,7 +163,6 @@ export async function buildAndSubmitHbarTransfer(
   // Build the signing payload.
   const signingPayload = {
     kind: 'hedera-transfer' as const,
-    network,
     fromAccountId,
     toAccountId,
     amountTinybars: String(amountTinybars),
@@ -200,8 +186,8 @@ export async function buildAndSubmitHbarTransfer(
   // Reconstruct the signed transaction from base64 bytes.
   const signedTx = Transaction.fromBytes(base64ToBytes(result.signedBytes));
 
-  // Execute on the selected ledger (submission only — no operator needed for a pre-signed tx).
-  const client = network === 'mainnet' ? Client.forMainnet() : Client.forTestnet();
+  // Execute on Testnet (submission only — no operator needed for a pre-signed tx).
+  const client = Client.forTestnet();
   try {
     const response = await signedTx.execute(client);
     const transactionId = response.transactionId.toString();
@@ -241,20 +227,19 @@ export async function buildAndSubmitHbarTransfer(
 // ---------------------------------------------------------------------------
 
 export interface HederaAccountCreateParams {
-  network?: HederaChain;
   /** Wallet's Hedera public key (66-char hex) from vault.call('hederaPublicKey'). */
   walletPublicKeyHex: string;
-  /** Hedera Account ID of the fee payer (user input, never stored). */
+  /** Hedera Testnet Account ID of the fee payer (user input, never stored). */
   payerAccountId: string;
-  /** Payer's raw private-key hex (UI input, cleared after submission). */
+  /** Payer's raw private-key hex (portal key, UI input, cleared immediately). */
   payerPrivateKeyHex: string;
   /** HD index of the wallet account whose derived key may also sign. */
   hdIndex: number;
   /** Backend account API id. */
   accountApiId: string;
   /**
-   * Initial balance in tinybars. Defaults to 10 test HBAR on Testnet and zero
-   * on Mainnet. Mainnet funding must be a separate reviewed transfer.
+   * Initial HBAR balance for the new account, in tinybars. Defaults to 10 HBAR
+   * so the new account can pay its own transaction fees immediately.
    */
   initialBalanceTinybars?: bigint;
 }
@@ -266,8 +251,7 @@ export interface HederaAccountCreateResult {
 
 /**
  * Builds, signs (via KeyWorker), and submits a Hedera AccountCreateTransaction
- * on the selected ledger. Signing happens inside the KeyWorker. The payer key
- * originates in the password input and is passed into the worker.
+ * on Testnet. The payer key and wallet derived key never leave the KeyWorker.
  *
  *   1. Builds an operator-less AccountCreateTransaction keyed to the wallet's
  *      public key and serialises it.
@@ -284,9 +268,7 @@ export async function buildAndSubmitHederaAccountCreate(
   params: HederaAccountCreateParams,
 ): Promise<HederaAccountCreateResult> {
   const { walletPublicKeyHex, payerAccountId, payerPrivateKeyHex, hdIndex, accountApiId } = params;
-  const network = params.network ?? 'testnet';
-  hederaNetwork(network);
-  const initialBalanceTinybars = params.initialBalanceTinybars ?? (network === 'mainnet' ? 0n : 10n * TINYBARS_PER_HBAR);
+  const initialBalanceTinybars = params.initialBalanceTinybars ?? 10n * TINYBARS_PER_HBAR;
 
   // Input validation — mirrored in the worker, but front-loaded for fast errors.
   if (!isValidHederaAccountId(payerAccountId)) {
@@ -305,8 +287,6 @@ export async function buildAndSubmitHederaAccountCreate(
   const tx = new AccountCreateTransaction()
     .setKey(PublicKey.fromString(walletPublicKeyHex))
     .setInitialBalance(Hbar.fromTinybars(String(initialBalanceTinybars)))
-    .setMaxTransactionFee(Hbar.fromTinybars('100000000'))
-    .setTransactionMemo(hederaMemo(network))
     .setTransactionId(TransactionId.generate(AccountId.fromString(payerAccountId)))
     .setNodeAccountIds([new AccountId(3)])
     .freeze();
@@ -316,9 +296,6 @@ export async function buildAndSubmitHederaAccountCreate(
   // Build the signing payload (payerPrivateKeyHex is raw hex, only in this call).
   const signingPayload = {
     kind: 'hedera-account-create' as const,
-    network,
-    walletPublicKeyHex,
-    initialBalanceTinybars: String(initialBalanceTinybars),
     transactionBytes,
     payerAccountId,
     payerPrivateKeyHex,
@@ -342,8 +319,8 @@ export async function buildAndSubmitHederaAccountCreate(
   // Reconstruct the signed transaction from base64 bytes.
   const signedTx = Transaction.fromBytes(base64ToBytes(result.signedBytes));
 
-  // Execute on the selected ledger (submission only — no operator needed for a pre-signed tx).
-  const client = network === 'mainnet' ? Client.forMainnet() : Client.forTestnet();
+  // Execute on Testnet (submission only — no operator needed for a pre-signed tx).
+  const client = Client.forTestnet();
   try {
     const response = await signedTx.execute(client);
     // The receipt's accountId is the new Account ID — the most reliable method.
@@ -353,7 +330,7 @@ export async function buildAndSubmitHederaAccountCreate(
       return { newAccountId, transactionId: response.transactionId.toString() };
     }
     // Fallback: poll the mirror node for the receipt's new account ID.
-    const polled = await pollForNewAccount(response.transactionId.toString(), hederaMirror(network));
+    const polled = await pollForNewAccount(response.transactionId.toString());
     return { newAccountId: polled, transactionId: response.transactionId.toString() };
   } finally {
     client.close();
@@ -392,16 +369,11 @@ export async function pollForNewAccount(
 // Read-only helpers (no signing, no keys)
 // ---------------------------------------------------------------------------
 
-/** Fetches the HBAR balance of an account on the selected ledger from the mirror node. */
+/** Fetches the HBAR balance of a Hedera Testnet account from the mirror node. */
 export async function getHederaAccountBalance(
   accountId: string,
   mirrorNodeUrl = 'https://testnet.mirrornode.hedera.com/api/v1',
 ): Promise<{ tinybars: bigint; hbar: string }> {
-  if (mirrorNodeUrl === hederaMirror('mainnet')) {
-    const balance = await (await getApi()).hederaBalance(accountId, 'mainnet');
-    const tinybars = BigInt(balance.tinybars);
-    return { tinybars, hbar: tinybarsToHbarDisplay(tinybars) };
-  }
   const res = await fetch(`${mirrorNodeUrl}/accounts/${encodeURIComponent(accountId)}`);
   if (!res.ok) throw new Error(`Mirror node returned ${res.status} for account ${accountId}`);
   const json = await res.json();
@@ -447,7 +419,7 @@ const DEFAULT_KEY_LOOKUP_ATTEMPTS = 6;
 const DEFAULT_KEY_LOOKUP_INTERVAL_MS = 1000;
 
 /**
- * Reads the on-chain key of a Hedera account from the mirror node.
+ * Reads the on-chain key of a Hedera Testnet account from the mirror node.
  * Read-only — no signing, no transaction.
  *
  * A 404 is retried for a short, bounded window: accounts created moments ago
@@ -473,7 +445,6 @@ export async function getHederaAccountKey(
     }
     if (!res.ok) throw new Error(`Mirror node returned ${res.status} for account ${accountId}`);
     const json = await res.json();
-    if (mirrorNodeUrl === hederaMirror('mainnet') && (json.account !== accountId || json.deleted !== false)) throw new Error('Mainnet account ownership data are invalid');
     const key = json?.key?.key;
     if (typeof key !== 'string' || key.length === 0) {
       throw new Error(`Mirror node returned no key for Hedera account ${accountId}`);
@@ -486,7 +457,7 @@ export async function getHederaAccountKey(
 
   throw new HederaLinkError(
     'ONCHAIN_ACCOUNT_NOT_FOUND',
-    `Hedera account ${accountId} is not visible on the selected network yet. It may still be indexing — wait a few seconds and retry.`,
+    `Hedera account ${accountId} is not visible on Testnet yet. It may still be indexing — wait a few seconds and retry.`,
   );
 }
 
@@ -516,12 +487,12 @@ export async function verifyHederaAccountOwnership(
   }
 }
 
-/** HashScan explorer URL for a transaction. */
-export function hederaTransactionExplorerUrl(transactionId: string, network: HederaChain = 'testnet'): string {
-  return `https://hashscan.io/${hederaNetwork(network).hedera.chain}/transaction/${transactionId}`;
+/** HashScan Testnet explorer URL for a transaction. */
+export function hederaTransactionExplorerUrl(transactionId: string): string {
+  return `https://hashscan.io/testnet/transaction/${transactionId}`;
 }
 
-/** HashScan explorer URL for an account. */
-export function hederaAccountExplorerUrl(accountId: string, network: HederaChain = 'testnet'): string {
-  return `https://hashscan.io/${hederaNetwork(network).hedera.chain}/account/${accountId}`;
+/** HashScan Testnet explorer URL for an account. */
+export function hederaAccountExplorerUrl(accountId: string): string {
+  return `https://hashscan.io/testnet/account/${accountId}`;
 }

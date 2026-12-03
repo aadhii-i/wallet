@@ -19,12 +19,12 @@ import (
 // The entire native key is returned for local policy verification, not just
 // one key extracted from a threshold structure. Amounts remain decimal strings.
 func (h *Handlers) GetInfo(w http.ResponseWriter, r *http.Request) {
-	svc := h.resolve(w, r)
-	if svc == nil {
+	if chi.URLParam(r, "network") != "testnet" {
+		httpx.NotFound(w, r, "NOT_FOUND", "")
 		return
 	}
 	id := chi.URLParam(r, "accountId")
-	account, err := svc.mirror.GetAccount(r.Context(), id)
+	account, err := h.svc.mirror.GetAccount(r.Context(), id)
 	if err != nil {
 		serviceUnavailable(w, r, "HEDERA_INFO_UNAVAILABLE", "Account verification is unavailable")
 		return
@@ -34,7 +34,7 @@ func (h *Handlers) GetInfo(w http.ResponseWriter, r *http.Request) {
 		serviceUnavailable(w, r, "HEDERA_INVALID_ACCOUNT", "Account verification data are incomplete")
 		return
 	}
-	httpx.WriteJSON(w, 200, map[string]any{"accountId": id, "network": svc.Network(), "tinybars": strconv.FormatInt(account.Balance.Balance, 10), "balanceTimestamp": account.Balance.Timestamp, "deleted": *account.Deleted, "receiverSignatureRequired": *account.ReceiverSignatureRequired, "key": map[string]string{"type": account.Key.Type, "key": strings.ToLower(account.Key.Key)}})
+	httpx.WriteJSON(w, 200, map[string]any{"accountId": id, "network": "testnet", "tinybars": strconv.FormatInt(account.Balance.Balance, 10), "balanceTimestamp": account.Balance.Timestamp, "deleted": *account.Deleted, "receiverSignatureRequired": *account.ReceiverSignatureRequired, "key": map[string]string{"type": account.Key.Type, "key": strings.ToLower(account.Key.Key)}})
 }
 
 var sdkTransactionID = regexp.MustCompile(`^(0\.0\.(?:0|[1-9][0-9]*))@(\d{1,12})\.(\d{9})$`)
@@ -42,8 +42,8 @@ var sdkTransactionID = regexp.MustCompile(`^(0\.0\.(?:0|[1-9][0-9]*))@(\d{1,12})
 // Receipt reconciliation is read-only: absence is unknown, never permission to
 // create a replacement transaction or claim that an earlier submission failed.
 func (h *Handlers) GetTransaction(w http.ResponseWriter, r *http.Request) {
-	svc := h.resolve(w, r)
-	if svc == nil {
+	if chi.URLParam(r, "network") != "testnet" {
+		httpx.NotFound(w, r, "NOT_FOUND", "")
 		return
 	}
 	id := chi.URLParam(r, "transactionId")
@@ -51,7 +51,7 @@ func (h *Handlers) GetTransaction(w http.ResponseWriter, r *http.Request) {
 		httpx.BadRequest(w, r, "INVALID_TRANSACTION_ID", "Invalid transaction identifier")
 		return
 	}
-	receipt, err := svc.NativeMigrationReceipt(r.Context(), id)
+	receipt, err := h.svc.NativeMigrationReceipt(r.Context(), id)
 	if err != nil {
 		serviceUnavailable(w, r, "MIRROR_NODE_ERROR", "Transaction lookup unavailable")
 		return

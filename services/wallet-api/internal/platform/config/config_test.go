@@ -42,7 +42,6 @@ func prodEnv(t *testing.T) {
 		"CSRF_KEY": strings.Repeat("c", 32), "IP_HASH_KEY": strings.Repeat("i", 32),
 		"JWT_SIGNING_KEY": "set (parsed by the key manager at startup)",
 		"KEY_MANAGER":     "", "DEV_CREDENTIAL_RATE_BURST": "", "BTC_ESPLORA_URL": "", "BTC_NETWORK": "",
-		"BTC_MAINNET_ESPLORA_URL": "", "BTC_TESTNET4_ESPLORA_URL": "",
 	} {
 		t.Setenv(k, v)
 	}

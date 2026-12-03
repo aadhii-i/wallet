@@ -53,9 +53,6 @@ async function newDevice(): Promise<Device> {
   const api = new ApiClient({
     baseUrl: API!, clientType: 'mobile', platform: 'android', expectedOrigin: 'app:qdwallet',
     deviceKey: webCryptoDeviceKey(await generateDeviceKeyPair()), freshDevice: true,
-    // These fixtures intentionally create independent users; recovery never
-    // falls back to implicit registration in production (ADR 0025).
-    resolveAccount: (client) => client.registerAccount(),
     tokenStore: { get: async () => tokens, set: async (t) => void (tokens = t) },
   });
   const shares = new QdShareStore(memoryKv(), { kdf: { m: 256, t: 1, p: 1 }, allowWeakKdfForTests: true });

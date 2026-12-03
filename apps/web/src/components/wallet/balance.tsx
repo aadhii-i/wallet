@@ -1,7 +1,7 @@
 'use client';
 import { useEffect, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
-import { ArrowDownLeft, ArrowUpRight, ExternalLink, Eye, EyeOff, RefreshCw } from 'lucide-react';
+import { ArrowDownLeft, ArrowLeftRight, ArrowUpRight, ExternalLink, Eye, EyeOff, RefreshCw, Repeat } from 'lucide-react';
 import Link from 'next/link';
 import { formatDisplay, formatUsdCents, isWalletError, type Network } from '@qd/blockchain';
 import { useMeta } from '@/lib/store';
@@ -66,8 +66,7 @@ export function BalanceHero({
   const cents = useCountUp(showFiat ? Number(totalCents) : 0);
 
   let primary: React.ReactNode;
-  if (network.family === 'hedera' && !address) primary = 'Account setup needed';
-  else if (loading)
+  if (loading)
     primary = (
       <span role="status" className="flex flex-col items-center gap-2">
         <Skeleton className="mx-auto h-12 w-48 rounded-xl" />
@@ -81,9 +80,9 @@ export function BalanceHero({
   else primary = `${formatDisplay(native?.balance ?? 0n, native?.asset.decimals ?? 18, 5)} ${nativeSymbol}`;
 
   return (
-    <section aria-label={`Balance on ${network.name}`} className="flex flex-col items-center py-6 text-center">
+    <section aria-label="Total balance" className="flex flex-col items-center py-6 text-center">
       <div className="mb-1 flex items-center gap-1 text-sm text-muted">
-        <span>Balance on {network.name}</span>
+        <span>{showFiat ? 'Total balance' : 'Balance'}</span>
         <button type="button" onClick={toggle} aria-label={hidden ? 'Show balances' : 'Hide balances'} className="inline-flex h-7 w-7 items-center justify-center rounded-full hover:bg-surface-hover">
           {hidden ? <EyeOff size={15} /> : <Eye size={15} />}
         </button>
@@ -93,7 +92,7 @@ export function BalanceHero({
           </motion.span>
         </button>
       </div>
-      <div className="tabular max-w-full break-words text-[clamp(1.75rem,7vw,2.5rem)] font-bold leading-tight tracking-tight" aria-live="polite">
+      <div className="tabular text-[40px] font-bold leading-tight tracking-tight" aria-live="polite">
         {primary}
       </div>
       {showFiat && !hidden && native && (
@@ -101,9 +100,14 @@ export function BalanceHero({
           {formatDisplay(native.balance ?? 0n, native.asset.decimals, 5)} {nativeSymbol}
         </div>
       )}
-      <div className="mt-2 flex flex-wrap items-center justify-center gap-1.5 text-[13px] text-muted">
+      <div className="mt-2 flex items-center gap-1.5 text-[13px] text-muted">
         <NetworkDot network={network} size={14} />
         <span>{network.name}</span>
+        {chain.data && (
+          <span className="tabular" title="Latest block">
+            · #{chain.data.blockNumber.toLocaleString()}
+          </span>
+        )}
         {chainError && <span className="text-danger">· {chainError.userTitle}</span>}
         {address && network.explorer && (
           <>
@@ -120,9 +124,11 @@ export function BalanceHero({
 
 export function ActionRow({ onReceive }: { onReceive: () => void }) {
   return (
-    <div className="mx-auto mb-6 grid w-full max-w-sm grid-cols-2 gap-3">
+    <div className="mb-6 grid grid-cols-4 gap-2">
       <Action href="/send" icon={<ArrowUpRight size={22} />} label="Send" primary />
       <Action onClick={onReceive} icon={<ArrowDownLeft size={22} />} label="Receive" />
+      <Action icon={<Repeat size={20} />} label="Swap" soon />
+      <Action icon={<ArrowLeftRight size={20} />} label="Bridge" soon />
     </div>
   );
 }

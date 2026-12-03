@@ -1,6 +1,4 @@
 'use client';
-import type { HederaChain } from '@qd/blockchain';
-import { hederaNetwork, hederaMirror } from '@/lib/hedera-network';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { AnimatePresence, motion } from 'motion/react';
@@ -61,13 +59,12 @@ type Submission =
  * KeyWorker signs with the derived key for that index. No key material, payer
  * key or recovery phrase ever enters this component.
  */
-export function HederaSendFlow({ chain = 'testnet' }: { chain?: HederaChain } = {}) {
-  const network = hederaNetwork(chain);
+export function HederaSendFlow() {
   const router = useRouter();
   const qc = useQueryClient();
   const account = useSelectedAccount();
   const hederaAccountIds = useMeta((s) => s.hederaAccountIds);
-  const fromAccountId = readLinkedHederaAccount(hederaAccountIds, account?.index, chain) ?? null;
+  const fromAccountId = readLinkedHederaAccount(hederaAccountIds, account?.index) ?? null;
 
   const [step, setStep] = useState<Step>('recipient');
   const [dir, setDir] = useState(1);
@@ -92,7 +89,7 @@ export function HederaSendFlow({ chain = 'testnet' }: { chain?: HederaChain } = 
     setBalanceLoading(true);
     setBalanceError(null);
     try {
-      const next = await getHederaAccountBalance(fromAccountId, hederaMirror(chain));
+      const next = await getHederaAccountBalance(fromAccountId);
       if (guard.isCurrent(token)) setBalance(next);
       return next;
     } catch (error) {
@@ -104,7 +101,7 @@ export function HederaSendFlow({ chain = 'testnet' }: { chain?: HederaChain } = 
     } finally {
       if (guard.isCurrent(token)) setBalanceLoading(false);
     }
-  }, [fromAccountId, chain]);
+  }, [fromAccountId]);
 
   // Switching accounts invalidates the old flow state and reloads the balance.
   useEffect(() => {
@@ -159,7 +156,6 @@ export function HederaSendFlow({ chain = 'testnet' }: { chain?: HederaChain } = 
 
       const accountApiId = await resolveAccountApiId(account);
       const { transactionId, status } = await buildAndSubmitHbarTransfer({
-        network: chain,
         fromAccountId,
         toAccountId: toAccountId.trim(),
         amountTinybars: check.tinybars,
@@ -172,7 +168,7 @@ export function HederaSendFlow({ chain = 'testnet' }: { chain?: HederaChain } = 
       }
 
       // The refreshed balance is the post-transfer value, not a cached one.
-      const updatedBalance = await getHederaAccountBalance(fromAccountId, hederaMirror(chain)).catch(() => null);
+      const updatedBalance = await getHederaAccountBalance(fromAccountId).catch(() => null);
       if (updatedBalance) setBalance(updatedBalance);
 
       setSubmission({
@@ -211,7 +207,6 @@ export function HederaSendFlow({ chain = 'testnet' }: { chain?: HederaChain } = 
     }
   }, [
     account,
-    chain,
     fromAccountId,
     submitting,
     amountHbar,
@@ -238,7 +233,7 @@ export function HederaSendFlow({ chain = 'testnet' }: { chain?: HederaChain } = 
         <div className="flex flex-1 flex-col items-center justify-center text-center">
           <h2 className="text-xl font-semibold">No Hedera account linked</h2>
           <p className="mx-auto mt-2 max-w-sm text-sm text-muted">
-            This wallet account does not have a {network.name} account linked yet. Open
+            This wallet account does not have a Hedera Testnet account linked yet. Open
             Receive on Home to create or link one, then return here to send HBAR.
           </p>
           <div className="mt-6 w-full max-w-sm">
@@ -254,7 +249,6 @@ export function HederaSendFlow({ chain = 'testnet' }: { chain?: HederaChain } = 
   if (submission) {
     return (
       <SubmitStatus
-        chain={chain}
         submission={submission}
         toAccountId={toAccountId.trim()}
         onDone={() => router.push('/home')}
@@ -287,7 +281,7 @@ export function HederaSendFlow({ chain = 'testnet' }: { chain?: HederaChain } = 
 
       {/* Testnet warning badge */}
       <div className="mb-3 flex items-center justify-center">
-        {chain === 'testnet' ? <span className="rounded bg-warning-soft px-2 py-0.5 text-[11px] font-semibold text-warning">Testnet</span> : <span className="text-sm font-semibold">Hedera Mainnet · real HBAR</span>}
+        <span className="rounded bg-warning-soft px-2 py-0.5 text-[11px] font-semibold text-warning">Testnet</span>
       </div>
 
       <AnimatePresence mode="wait" custom={dir} initial={false}>
@@ -305,7 +299,6 @@ export function HederaSendFlow({ chain = 'testnet' }: { chain?: HederaChain } = 
           )}
           {step === 'amount' && (
             <AmountStep
-              chain={chain}
               value={amountHbar}
               onChange={(v) => {
                 setAmountHbar(v);
@@ -321,7 +314,6 @@ export function HederaSendFlow({ chain = 'testnet' }: { chain?: HederaChain } = 
           )}
           {step === 'review' && (
             <ReviewStep
-              chain={chain}
               fromAccountId={fromAccountId}
               toAccountId={toAccountId.trim()}
               amountHbar={amountHbar}
@@ -434,7 +426,6 @@ function RecipientStep({
 // ---------------------------------------------------------------- amount step
 
 function AmountStep({
-  chain = 'testnet',
   value,
   onChange,
   balance,
@@ -444,7 +435,6 @@ function AmountStep({
   externalError,
   onNext,
 }: {
-  chain?: HederaChain;
   value: string;
   onChange: (v: string) => void;
   balance: Balance | null;
@@ -465,7 +455,7 @@ function AmountStep({
   return (
     <div className="flex flex-1 flex-col">
       <div className="mb-6 flex items-center justify-center gap-2 text-sm text-muted">
-        HBAR on {hederaNetwork(chain).name}
+        HBAR on Hedera Testnet
       </div>
       <div className="flex flex-col items-center">
         <div className="flex max-w-full items-baseline justify-center gap-2">
@@ -520,7 +510,6 @@ function AmountStep({
 // ---------------------------------------------------------------- review step
 
 function ReviewStep({
-  chain = 'testnet',
   fromAccountId,
   toAccountId,
   amountHbar,
@@ -530,7 +519,6 @@ function ReviewStep({
   onConfirm,
   onEdit,
 }: {
-  chain?: HederaChain;
   fromAccountId: string;
   toAccountId: string;
   amountHbar: string;
@@ -564,8 +552,8 @@ function ReviewStep({
         </ReviewRow>
         <ReviewRow label="Network">
           <span className="inline-flex items-center gap-1.5">
-            {hederaNetwork(chain).name}
-            {chain === 'testnet' && <span className="rounded bg-warning-soft px-1.5 text-[10px] font-semibold text-warning">Testnet</span>}
+            Hedera Testnet
+            <span className="rounded bg-warning-soft px-1.5 text-[10px] font-semibold text-warning">Testnet</span>
           </span>
         </ReviewRow>
         <ReviewRow label="Available balance">
@@ -596,13 +584,11 @@ function ReviewStep({
 // ---------------------------------------------------------------- submit status
 
 function SubmitStatus({
-  chain = 'testnet',
   submission,
   toAccountId,
   onDone,
   onRetry,
 }: {
-  chain?: HederaChain;
   submission: Submission;
   toAccountId: string;
   onDone: () => void;
@@ -672,7 +658,7 @@ function SubmitStatus({
 
       {transactionId && (
         <a
-          href={hederaTransactionExplorerUrl(transactionId, chain)}
+          href={hederaTransactionExplorerUrl(transactionId)}
           target="_blank"
           rel="noopener noreferrer"
           className="mt-4 inline-flex items-center gap-1 text-sm font-semibold text-primary hover:underline"

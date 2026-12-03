@@ -103,13 +103,14 @@ export function NetworkSheet({ open, onOpenChange }: { open: boolean; onOpenChan
       })}
       {selectable.length === 0 && (
         <p className="px-1 text-sm text-muted">
-          Network connections are unavailable. Check your connection and try again. Advanced
-          connections for Ethereum-compatible networks are available in Settings.
+          No network is reachable right now. wallet-api only lists chains it has an upstream for, so check its
+          <code className="mx-1 rounded bg-surface-hover px-1 py-0.5 text-xs">EVM_RPC_&lt;chainId&gt;</code>
+          configuration, or set your own RPC under Settings.
         </p>
       )}
       {unmodelled.length > 0 && (
         <p className="px-1 text-xs text-subtle">
-          {unmodelled.length} configured network{unmodelled.length === 1 ? ' is' : 's are'} not supported by this version.
+          wallet-api proxies {unmodelled.length} chain{unmodelled.length === 1 ? '' : 's'} this build cannot display yet.
         </p>
       )}
     </Sheet>

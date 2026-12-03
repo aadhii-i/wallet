@@ -31,7 +31,6 @@ export default function SecurityPage() {
           <div className="flex-1">
             <h2 className="font-semibold">Recovery phrase</h2>
             <p className="text-sm text-muted">{backedUp ? 'Backed up. Keep it offline and private.' : 'Not backed up yet. Back it up to avoid losing access.'}</p>
-            <p className="mt-2 text-xs text-muted">Restores individual keys and can recover your account. Shared signing also needs encrypted share and policy backups, with device access restored through account recovery. Keep separate backup files too.</p>
           </div>
         </div>
         <Button variant="secondary" block className="mt-4" onClick={() => setReveal(true)}>
@@ -46,7 +45,7 @@ export default function SecurityPage() {
           </IconBubble>
           <div className="flex-1">
             <h2 className="font-semibold">Password</h2>
-            <p className="text-sm text-muted">Unlocks Chamelo on this device.</p>
+            <p className="text-sm text-muted">Unlocks QD Wallet on this device.</p>
           </div>
           <Button size="sm" variant="secondary" onClick={() => setChangePw(true)}>
             Change
@@ -115,7 +114,7 @@ function RevealSheet({ open, onOpenChange }: { open: boolean; onOpenChange: (o: 
           }}
         >
           <div className="mb-4 rounded-xl bg-danger-soft p-3 text-sm">
-            <strong>Never share your recovery phrase.</strong> Anyone with it can steal your funds. Chamelo support will never ask for it.
+            <strong>Never share your recovery phrase.</strong> Anyone with it can steal your funds. QD Wallet support will never ask for it.
           </div>
           <PasswordInput id="reveal-pw" label="Enter your password to continue" value={pw} onChange={setPw} autoFocus autoComplete="current-password" error={error} />
           <Button type="submit" block size="lg" disabled={!pw} loading={busy} loadingText="Checking…">

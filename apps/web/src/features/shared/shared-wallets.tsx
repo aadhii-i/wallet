@@ -1,7 +1,6 @@
 'use client';
 import { useEffect, useId, useState } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
-import { SharedSetupChecklist } from './setup-checklist';
 import { useWalletNavigation } from '@/lib/wallet-navigation';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { formatUnits } from '@qd/blockchain';
@@ -106,7 +105,7 @@ const WORKER_MESSAGES: Record<string, string> = {
   SIGNING_REFUSED: 'This device refused the signing request.',
   SIGNER_STATE_LOST: 'This device lost its signing state (page reloaded). The session was ended; retry signing.',
   PROTOCOL_ABORT: 'This device detected an invalid protocol message and stopped signing.',
-  BACKUP_INVALID: 'This file is not a Chamelo share backup, or it is damaged.',
+  BACKUP_INVALID: 'This file is not a QD Wallet share backup, or it is damaged.',
   BACKUP_WRONG_PASSWORD: 'Wrong password, or the file was modified.',
   BACKUP_WRONG_KEY: 'This backup does not belong to you for this wallet’s current key.',
   BACKUP_PASSWORD_REUSED: 'Use a backup password different from your wallet password.',
@@ -570,8 +569,15 @@ function Dashboard({
         </p>
       </section>
       <Disclosure />
-      {needsSetup && view === 'home' && <SharedSetupChecklist participants={w.policy.activeParticipants} approvals={w.policy.requiredApprovals} keyReady={w.key.status === 'initialized'} accounts={w.accounts.length} onOpen={go} />}
-      {needsSetup && view !== 'home' && view !== 'setup' && <p role="status" className="mb-4 rounded-xl bg-primary-soft px-4 py-2 text-sm">Finish setting up this wallet before sending. <button type="button" onClick={() => go('setup')} className="min-h-10 font-semibold text-primary">Continue setup</button></p>}
+      {needsSetup && view !== 'setup' && (
+        <div role="status" className="mb-4 rounded-2xl bg-primary-soft p-4 text-sm">
+          <p className="font-semibold">Finish setting up your shared wallet</p>
+          <p className="mt-1 text-muted">Invite your group, complete security setup, then add a spending account.</p>
+          <button type="button" onClick={() => go('setup')} className="mt-2 min-h-10 font-semibold text-primary">
+            Continue setup
+          </button>
+        </div>
+      )}
       {nativePaused && (
         <p role="status" className="mb-4 rounded-xl bg-warning-soft p-3 text-sm">
           Bitcoin and Hedera payments are paused while your group is changing.{' '}
@@ -596,12 +602,12 @@ function Dashboard({
         {browsingAsset && (
           <>
             <h2 id="sw-task-title" tabIndex={-1} className="mb-3 text-lg font-semibold focus:outline-none">
-              {view === 'assets' ? 'Balances & receive' : view === 'requests' ? 'Payments awaiting approval' : 'Activity'}
+              {view === 'assets' ? 'Balances & receive' : view === 'requests' ? 'Payment requests' : 'Activity'}
             </h2>
             <SharedAssetPicker asset={asset} onChange={(next) => go(view, next)} />
             <p className="mb-4 text-sm text-muted">
               {view === 'requests'
-                ? 'Propose a payment from this shared wallet or review a payment proposed by your group. Nothing is sent until the required approvals and signing steps are complete.'
+                ? 'Create a request or review one from your group. Payments need the required approvals.'
                 : view === 'activity'
                   ? 'Transactions and payment requests for the selected asset.'
                   : 'Receive test tokens into this shared group. Check the network before sending funds.'}
@@ -623,7 +629,6 @@ function Dashboard({
             Complete these steps together. Keep each participant’s encrypted share backup as well as their recovery
             phrase.
           </p>
-          <SharedSetupChecklist participants={w.policy.activeParticipants} approvals={w.policy.requiredApprovals} keyReady={w.key.status === 'initialized'} accounts={w.accounts.length} onOpen={go} />
           <a href="#sw-participants" className="mb-4 inline-flex min-h-10 items-center font-medium text-primary">
             Manage people & invitations
           </a>
@@ -996,9 +1001,9 @@ function NewProposal({ wallet }: { wallet: SharedWallet }) {
 
   if (wallet.accounts.length === 0) {
     return (
-      <Card title="Send with approvals">
+      <Card title="Request a payment">
         <p className="text-sm text-muted">
-          Finish wallet setup before proposing a payment.{' '}
+          Finish wallet setup before requesting a payment.{' '}
           <a href="#sw-setup" className="font-medium text-primary underline">
             Open wallet setup
           </a>
@@ -1075,7 +1080,7 @@ function NewProposal({ wallet }: { wallet: SharedWallet }) {
               }
             }}
           >
-            Propose payment
+            Create payment request
           </Button>
         </div>
         <InlineError message={error} />
@@ -1084,7 +1089,7 @@ function NewProposal({ wallet }: { wallet: SharedWallet }) {
   }
 
   return (
-    <Card title="Send with approvals">
+    <Card title="Request a payment">
       <form
         aria-label="Payment request"
         onSubmit={(e) => {
@@ -1241,7 +1246,7 @@ function Proposals({ wallet }: { wallet: SharedWallet }) {
     retry: retryUnlessForbidden,
   });
   return (
-    <Card title="Group payments" anchor="sw-proposals">
+    <Card title="Group requests" anchor="sw-proposals">
       {q.isLoading ? (
         <Skeleton className="h-24 w-full" />
       ) : q.isError ? (
@@ -1707,7 +1712,7 @@ function KeySetup({ wallet }: { wallet: SharedWallet }) {
   const holdsCurrent = !!heldShare && heldShare.keygenId === wallet.key.keyGenerationId;
 
   return (
-    <Card title="Group signing security">
+    <Card title="Threshold key">
       <p className="text-sm">
         Status: <strong>{KEY_STATUS[status] ?? status}</strong>
       </p>
@@ -1749,19 +1754,16 @@ function KeySetup({ wallet }: { wallet: SharedWallet }) {
           {status === 'rekey_required' && <p className="mb-2 text-[13px] text-muted">Participants changed after the key was generated, so it no longer matches the wallet.</p>}
           {isOwner ? (
             <>
-              <p className="text-sm text-muted">Keep every participant online for setup. Each device receives its own encrypted signing share. Keep an exported share backup as well as your recovery phrase.</p>
-              <details className="mt-3 text-sm text-muted"><summary className="cursor-pointer font-medium">How the signing key is created</summary>
               <p className="text-[13px] text-muted">
                 Generates a {wallet.policy.requiredApprovals}-of-{wallet.policy.activeParticipants} key. Your device acts as the trusted dealer: it briefly holds the master secret, sends each
                 participant only their own encrypted share, then discards it. Every participant must be online to finish.
               </p>
-              </details>
               <Button className="mt-3" size="sm" loading={busy === 'start'} disabled={busy !== null} onClick={() => void start()}>
-                Start security setup
+                Start key generation
               </Button>
             </>
           ) : (
-            <p className="text-[13px] text-muted">Waiting for the owner to start security setup.</p>
+            <p className="text-[13px] text-muted">Waiting for the owner to start key generation.</p>
           )}
         </div>
       )}

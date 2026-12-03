@@ -123,13 +123,10 @@ type addressStore struct {
 }
 
 func (s *addressStore) Create(ctx context.Context, a *store.Address) error {
-	if a.NetworkFamily == store.FamilyHedera && a.Network == "" {
-		a.Network = "testnet"
-	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	for _, existing := range s.data {
-		if existing.AccountID == a.AccountID && existing.NetworkFamily == a.NetworkFamily && existing.Address == a.Address && addressNetwork(existing) == addressNetwork(a) {
+		if existing.AccountID == a.AccountID && existing.NetworkFamily == a.NetworkFamily && existing.Address == a.Address {
 			return store.ErrConflict
 		}
 	}
@@ -166,12 +163,4 @@ func (s *addressStore) ListByAccounts(ctx context.Context, userID uuid.UUID, acc
 		}
 	}
 	return out, nil
-}
-
-// Old development snapshots predate explicit Hedera network scoping.
-func addressNetwork(a *store.Address) string {
-	if a.NetworkFamily == store.FamilyHedera && a.Network == "" {
-		return "testnet"
-	}
-	return a.Network
 }

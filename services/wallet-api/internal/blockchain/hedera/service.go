@@ -55,20 +55,16 @@ type HederaActivityItem struct {
 
 // Service implements Hedera business logic.
 type Service struct {
-	network string
-	mirror  *Mirror
+	mirror *Mirror
 
 	verifyAttempts  int
 	verifyRetryWait time.Duration
 }
 
 // NewService builds a Hedera service backed by the given Mirror client.
-func NewService(mirror *Mirror) *Service { return NewNetworkService(mirror, "testnet") }
-
-func NewNetworkService(mirror *Mirror, network string) *Service {
+func NewService(mirror *Mirror) *Service {
 	return &Service{
 		mirror:          mirror,
-		network:         network,
 		verifyAttempts:  defaultVerifyAttempts,
 		verifyRetryWait: defaultVerifyRetryWait,
 	}
@@ -119,9 +115,6 @@ func (s *Service) VerifyAccountOwnership(ctx context.Context, accountID, hexPubK
 	acct, err := s.getAccountRetryingVisibility(ctx, accountID)
 	if err != nil {
 		return err
-	}
-	if s.Network() == "mainnet" && (acct.Account != accountID || acct.Deleted == nil || *acct.Deleted) {
-		return ErrAccountNotFound
 	}
 	if acct.Key.Type != "ECDSA_SECP256K1" {
 		return fmt.Errorf("%w: got %q", ErrKeyTypeMismatch, acct.Key.Type)
@@ -193,9 +186,7 @@ func (s *Service) GetTransactionHistory(ctx context.Context, accountID, cursor s
 
 	items := make([]HederaActivityItem, 0, len(page.Transactions))
 	for _, tx := range page.Transactions {
-		item := toActivityItem(tx, accountID)
-		item.NetworkID = "hedera-" + s.Network()
-		items = append(items, item)
+		items = append(items, toActivityItem(tx, accountID))
 	}
 
 	out := &TransactionHistoryPage{Items: items}
@@ -348,11 +339,4 @@ func extractCursor(nextLink string) (string, bool) {
 		return "", false
 	}
 	return ts, true
-}
-
-func (s *Service) Network() string {
-	if s.network == "mainnet" {
-		return "mainnet"
-	}
-	return "testnet"
 }
