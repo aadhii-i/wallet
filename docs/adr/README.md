@@ -29,4 +29,3 @@ ADR 0013 (threshold ECDSA for EVM EOAs) is still open. D1 showed that QD is a la
 
 - [0024: Native shared-wallet release hardening and coordinated migration](0024-native-shared-wallet-release-hardening.md) — approved lifecycle; local hardening implemented; release gates pending.
 - [0025: Account and shared-wallet recovery](0025-account-and-shared-wallet-recovery.md) — recovery phrase or username + password (OPAQUE); accepted, implementation in progress.
-- [0026: Bitcoin network readiness and confirmation handling](0026-bitcoin-network-readiness.md) — separate upstreams and fail-closed readiness; public-network verification pending.

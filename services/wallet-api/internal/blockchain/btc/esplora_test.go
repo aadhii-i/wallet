@@ -17,12 +17,11 @@ import (
 type fakeEsploraHandler func(w http.ResponseWriter, r *http.Request)
 
 type fakeEsplora struct {
-	t              *testing.T
-	srv            *httptest.Server
-	mu             sync.Mutex
-	handlers       map[string]fakeEsploraHandler
-	calls          map[string]int
-	defaultGenesis string
+	t        *testing.T
+	srv      *httptest.Server
+	mu       sync.Mutex
+	handlers map[string]fakeEsploraHandler
+	calls    map[string]int
 }
 
 func newFakeEsplora(t *testing.T) *fakeEsplora {
@@ -36,12 +35,7 @@ func newFakeEsplora(t *testing.T) *fakeEsplora {
 		f.mu.Lock()
 		f.calls[r.URL.Path]++
 		h, ok := f.handlers[r.URL.Path]
-		genesis := f.defaultGenesis
 		f.mu.Unlock()
-		if !ok && r.URL.Path == "/block-height/0" && genesis != "" {
-			_, _ = w.Write([]byte(genesis))
-			return
-		}
 		if !ok {
 			http.Error(w, `{"error":"not found"}`, http.StatusNotFound)
 			return
@@ -90,9 +84,6 @@ func (f *fakeEsplora) client() *Esplora {
 // service builds a Service wired to the fake server with the given network.
 func (f *fakeEsplora) service(network Network, floor, max int64) *Service {
 	f.t.Helper()
-	f.mu.Lock()
-	f.defaultGenesis = Genesis(network)
-	f.mu.Unlock()
 	return NewService(f.client(), network, floor, max, nil)
 }
 

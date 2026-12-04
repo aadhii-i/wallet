@@ -212,7 +212,7 @@ export default function ImportWallet() {
             }}
           >
             <h1 className="text-2xl font-bold">Create a password</h1>
-            <p className="mb-6 mt-1 text-muted">Used to unlock Chamelo on this device.</p>
+            <p className="mb-6 mt-1 text-muted">Used to unlock QD Wallet on this device.</p>
             <PasswordInput id="pw" label="New password" value={pw} onChange={setPw} autoFocus />
             <StrengthMeter password={pw} />
             <PasswordInput id="pw2" label="Confirm password" value={pw2} onChange={setPw2} error={pw2 && pw !== pw2 ? 'Passwords don’t match' : null} />

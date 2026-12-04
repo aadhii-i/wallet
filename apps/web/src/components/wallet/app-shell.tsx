@@ -2,7 +2,7 @@
 import Link from 'next/link';
 import { usePathname, useSearchParams } from 'next/navigation';
 import { motion } from 'motion/react';
-import { Activity, Coins, Home, Settings, Shield, Users, ClipboardCheck } from 'lucide-react';
+import { Activity, Coins, Home, Settings, Shield, Sparkles, Users, ClipboardCheck } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { useActivityKeepAlive, useVaultGate } from '@/lib/gate';
 import { useMeta, useSession } from '@/lib/store';
@@ -11,12 +11,7 @@ import { Spinner } from '../ui/spinner';
 import { Logo } from './logo';
 import { t } from '../ui/motion';
 import { WalletModeSwitch } from './wallet-mode-switch';
-import {
-  sharedDeviceHref,
-  sharedWalletHref,
-  useWalletNavigation,
-  walletModeForRoute,
-} from '@/lib/wallet-navigation';
+import { sharedDeviceHref, sharedWalletHref, useWalletNavigation, walletModeForRoute } from '@/lib/wallet-navigation';
 import { sharedLocation } from '@/lib/shared-navigation';
 
 export interface NavItem {
@@ -46,11 +41,18 @@ export const NAV: NavItem[] = [
     mobile: true,
   },
   {
+    href: '/web3',
+    label: 'Swap & Web3',
+    icon: Sparkles,
+    status: 'soon',
+    mobile: true,
+  },
+  {
     href: '/security',
     label: 'Security',
     icon: Shield,
     status: 'live',
-    mobile: true,
+    mobile: false,
   },
   {
     href: '/settings',
@@ -65,8 +67,6 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   const { ready } = useVaultGate('unlocked');
   const path = usePathname();
   const params = useSearchParams();
-  const sending = path === '/send';
-  const wide = ['/home', '/assets', '/activity', '/shared'].includes(path);
   const sharedEnabled = process.env.NEXT_PUBLIC_ENABLE_SHARED_WALLETS === 'true';
   const mode = sharedEnabled ? walletModeForRoute(path, params.get('mode')) : 'individual';
   const navigation = useWalletNavigation();
@@ -102,7 +102,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                 {
                   href: `${sharedHome}#sw-payments`,
                   anchor: 'sw-payments',
-                  label: 'Payments',
+                  label: 'Requests',
                   icon: ClipboardCheck,
                   status: 'live' as const,
                   mobile: true,
@@ -146,8 +146,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       : path.startsWith(item.href.split('?')[0]!);
   const navigateItem = (item: NavItem, event: React.MouseEvent<HTMLAnchorElement>) => {
     if (!item.anchor) return;
-    if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey)
-      return;
+    if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
     setAnchor(item.anchor);
     // In-page navigation keeps signing components mounted and notifies their
     // hash listeners. Cross-page links still use the Next.js router.
@@ -187,38 +186,34 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
   return (
     <div className="flex min-h-dvh">
-      {!sending && (
-        <nav
-          aria-label="Main"
-          className="sticky top-0 hidden h-dvh w-60 shrink-0 flex-col gap-1 border-r border-line px-4 py-6 lg:flex"
-        >
-          <div className="mb-6 px-2">
-            <Logo />
-          </div>
-          <p className="mb-2 px-3 text-xs font-semibold uppercase tracking-wide text-subtle">
-            {mode === 'shared' ? 'Shared Wallet' : 'Individual Wallet'}
-          </p>
-          {items.map((item) => (
-            <NavLink
-              key={item.href}
-              item={item}
-              active={isActive(item)}
-              layout="rail"
-              onNavigate={(event) => navigateItem(item, event)}
-            />
-          ))}
-        </nav>
-      )}
+      <nav
+        aria-label="Main"
+        className="sticky top-0 hidden h-dvh w-60 shrink-0 flex-col gap-1 border-r border-line px-4 py-6 lg:flex"
+      >
+        <div className="mb-6 px-2">
+          <Logo />
+        </div>
+        <p className="mb-2 px-3 text-xs font-semibold uppercase tracking-wide text-subtle">
+          {mode === 'shared' ? 'Shared Wallet' : 'Individual Wallet'}
+        </p>
+        {items.map((item) => (
+          <NavLink
+            key={item.href}
+            item={item}
+            active={isActive(item)}
+            layout="rail"
+            onNavigate={(event) => navigateItem(item, event)}
+          />
+        ))}
+      </nav>
       <div className="flex min-w-0 flex-1 justify-center">
-        <main
-          className={`w-full min-w-0 px-4 pt-3 lg:px-8 lg:pt-8 ${sending ? 'max-w-[680px] pb-[calc(16px+env(safe-area-inset-bottom))]' : `${wide ? 'max-w-[1120px]' : 'max-w-[800px]'} pb-[calc(96px+env(safe-area-inset-bottom))] lg:pb-12`}`}
-        >
+        <main className="w-full max-w-[480px] px-4 pb-[calc(96px+env(safe-area-inset-bottom))] pt-3 lg:pb-12 lg:pt-8">
           {sharedEnabled && (
             <WalletModeSwitch
               mode={mode}
               individualHref={navigation.individualHref}
               sharedHref={navigation.sharedHref}
-              sending={sending}
+              sending={path === '/send'}
             />
           )}
           {mode === 'shared' && (path === '/settings' || path === '/security') && (
@@ -233,24 +228,22 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           {children}
         </main>
       </div>
-      {!sending && (
-        <nav
-          aria-label="Main"
-          className="fixed inset-x-0 bottom-0 z-30 flex border-t border-line bg-elevated/90 px-2 pb-[env(safe-area-inset-bottom)] backdrop-blur-xl lg:hidden"
-        >
-          {items
-            .filter((n) => n.mobile)
-            .map((item) => (
-              <NavLink
-                key={item.href}
-                item={item}
-                active={isActive(item)}
-                layout="tab"
-                onNavigate={(event) => navigateItem(item, event)}
-              />
-            ))}
-        </nav>
-      )}
+      <nav
+        aria-label="Main"
+        className="fixed inset-x-0 bottom-0 z-30 flex border-t border-line bg-elevated/90 px-2 pb-[env(safe-area-inset-bottom)] backdrop-blur-xl lg:hidden"
+      >
+        {items
+          .filter((n) => n.mobile)
+          .map((item) => (
+            <NavLink
+              key={item.href}
+              item={item}
+              active={isActive(item)}
+              layout="tab"
+              onNavigate={(event) => navigateItem(item, event)}
+            />
+          ))}
+      </nav>
     </div>
   );
 }
@@ -327,8 +320,7 @@ function BackendBanner() {
       role="status"
     >
       QD services are unreachable.{' '}
-      {custom ? 'Using your custom RPC for balances.' : 'Balances and history may be unavailable.'}{' '}
-      Your funds are safe.
+      {custom ? 'Using your custom RPC for balances.' : 'Balances and history may be unavailable.'} Your funds are safe.
     </motion.div>
   );
 }

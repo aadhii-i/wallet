@@ -281,7 +281,6 @@ export interface VaultOps {
     res: boolean;
   };
   wipe: { req: void; res: void };
-  removalStatus: { req: void; res: import('./removal-safety').LocalRemovalSafety };
 }
 
 export type VaultOp = keyof VaultOps;

@@ -23,7 +23,7 @@ export default function Done() {
         </motion.div>
         <motion.div initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} transition={{ ...t.base, delay: 0.2 }}>
           <h1 className="text-3xl font-bold">Your wallet is ready</h1>
-          <p className="mx-auto mt-3 max-w-xs text-muted">Keep your recovery phrase safe. Chamelo will never ask for it.</p>
+          <p className="mx-auto mt-3 max-w-xs text-muted">Keep your recovery phrase safe. QD Wallet will never ask for it.</p>
         </motion.div>
         <div className="mt-auto w-full pt-10">
           <Button block size="lg" onClick={() => router.replace('/home')}>

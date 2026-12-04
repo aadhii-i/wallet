@@ -44,7 +44,7 @@ async function signedInUser(page: Page): Promise<string> {
 async function createWallet(page: Page, username?: string) {
   await page.goto('/onboarding');
   await page.getByRole('link', { name: 'Create a new wallet' }).click();
-  await page.getByLabel(/must keep my recovery phrase/).check();
+  await page.getByLabel(/cannot recover my recovery phrase/).check();
   await page.getByRole('button', { name: 'Continue' }).click();
   await page.getByLabel('New password', { exact: true }).fill(PASSWORD);
   await page.getByLabel('Confirm password').fill(PASSWORD);

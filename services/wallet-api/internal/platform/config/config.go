@@ -142,20 +142,15 @@ type Config struct {
 	CoingeckoAPIKey string
 
 	// Bitcoin (Esplora REST API) configuration. Bitcoin support is off unless
-	// an Esplora URL is set for the requested network; see BitcoinUpstreams.
-	BTCEsploraURL string
-	BTCNetwork    string
-	// Explicit per-network upstreams can coexist. Legacy settings still select
-	// one network; conflicting definitions are rejected rather than guessed.
-	BTCMainnetEsploraURL  string
-	BTCTestnet4EsploraURL string
-	BTCFeeFloorSatVB      int64
-	BTCMaxFeeSatVB        int64
+	// BTCEsploraURL is set; see BTCEnabled.
+	BTCEsploraURL    string
+	BTCNetwork       string
+	BTCFeeFloorSatVB int64
+	BTCMaxFeeSatVB   int64
 
 	// Hedera Mirror Node configuration. The default public testnet Mirror Node
 	// is used when HederaMirrorURL is empty; see HederaEnabled.
-	HederaMirrorURL        string
-	HederaMainnetMirrorURL string
+	HederaMirrorURL string
 
 	OTLPEndpoint string
 }
@@ -228,12 +223,9 @@ func Load() (*Config, error) {
 		CoingeckoAPIKey:        getenv("COINGECKO_API_KEY", ""),
 		BTCEsploraURL:          getenv("BTC_ESPLORA_URL", ""),
 		BTCNetwork:             getenv("BTC_NETWORK", ""),
-		BTCMainnetEsploraURL:   getenv("BTC_MAINNET_ESPLORA_URL", ""),
-		BTCTestnet4EsploraURL:  getenv("BTC_TESTNET4_ESPLORA_URL", ""),
 		BTCFeeFloorSatVB:       getint("BTC_FEE_FLOOR_SAT_VB", 1),
 		BTCMaxFeeSatVB:         getint("BTC_MAX_FEE_SAT_VB", 500),
 		HederaMirrorURL:        getenv("HEDERA_MIRROR_URL", ""),
-		HederaMainnetMirrorURL: getenv("HEDERA_MAINNET_MIRROR_URL", ""),
 		OTLPEndpoint:           getenv("OTEL_EXPORTER_OTLP_ENDPOINT", ""),
 	}
 	defaultKM := KeyManagerLocalDev
@@ -273,23 +265,6 @@ func Load() (*Config, error) {
 	cfg.RelayerKeys = map[int64]string{}
 	cfg.GasLowBalanceWei = map[int64]string{}
 
-	// Mainnet support is for individual accounts. This cannot enable a mainnet
-	// shared relayer or relax the separate native policy restrictions.
-	if getbool("ENABLE_PUBLIC_MAINNET_UPSTREAMS", false) {
-		defaults := map[int64]string{1: "https://ethereum.publicnode.com", 8453: "https://mainnet.base.org", 42161: "https://arb1.arbitrum.io/rpc", 137: "https://polygon.drpc.org"}
-		for id, endpoint := range defaults {
-			if os.Getenv(fmt.Sprintf("EVM_RPC_%d", id)) == "" {
-				cfg.EVMRPC[id] = []RPCUpstream{{Name: "public", URL: endpoint}}
-			}
-		}
-		if cfg.BTCMainnetEsploraURL == "" && !(cfg.BTCNetwork == BitcoinNetworkMainnet && cfg.BTCEsploraURL != "") {
-			cfg.BTCMainnetEsploraURL = "https://blockstream.info/api"
-		}
-		if cfg.HederaMainnetMirrorURL == "" {
-			cfg.HederaMainnetMirrorURL = "https://mainnet-public.mirrornode.hedera.com/api/v1"
-		}
-	}
-
 	// Well-known chain ids we look for EVM_RPC_<chainId> on.
 	knownChains := []int64{1, 11155111, 8453, 42161, 137, 31337}
 	for _, envKV := range os.Environ() {
@@ -309,9 +284,6 @@ func Load() (*Config, error) {
 			}
 		}
 		if strings.HasPrefix(key, "EVM_RPC_") {
-			if val == "" {
-				continue
-			}
 			idStr := strings.TrimPrefix(key, "EVM_RPC_")
 			chainID, err := strconv.ParseInt(idStr, 10, 64)
 			if err != nil {
@@ -371,8 +343,6 @@ func parseUpstreams(val string) []RPCUpstream {
 // after Load in main(); tests may construct Config literals and skip it.
 func (c *Config) Validate() error {
 	var errs []string
-	errs = append(errs, c.validateBitcoin()...)
-	errs = append(errs, c.validateHedera()...)
 	switch c.KeyManager {
 	case KeyManagerLocalDev:
 	case KeyManagerEnv:
@@ -404,6 +374,7 @@ func (c *Config) Validate() error {
 		if c.EnablePasswordRecovery && strings.TrimSpace(c.OpaqueServerSetup) == "" {
 			errs = append(errs, "OPAQUE_SERVER_SETUP is required in production when ENABLE_PASSWORD_RECOVERY=true (generate it with `wallet-api opaque-setup`)")
 		}
+		errs = append(errs, c.validateBitcoin()...)
 		if c.DevCredentialBurst != 0 {
 			errs = append(errs, "DEV_CREDENTIAL_RATE_BURST is a development-only setting and is refused in production")
 		}
@@ -447,23 +418,7 @@ func sortedChainIDs[V any](m map[int64]V) []int64 {
 // BTCEnabled reports whether Bitcoin support is configured. Bitcoin is off
 // until an Esplora URL is provided.
 func (c *Config) BTCEnabled() bool {
-	return len(c.BitcoinUpstreams()) > 0
-}
-
-// BitcoinUpstreams returns only explicitly configured networks. In particular,
-// a Testnet4 connection must never be reused for mainnet or vice versa.
-func (c *Config) BitcoinUpstreams() map[string]string {
-	upstreams := make(map[string]string)
-	if c.BTCEsploraURL != "" && (c.BTCNetwork == BitcoinNetworkMainnet || c.BTCNetwork == BitcoinNetworkTestnet4) {
-		upstreams[c.BTCNetwork] = c.BTCEsploraURL
-	}
-	if c.BTCMainnetEsploraURL != "" {
-		upstreams[BitcoinNetworkMainnet] = c.BTCMainnetEsploraURL
-	}
-	if c.BTCTestnet4EsploraURL != "" {
-		upstreams[BitcoinNetworkTestnet4] = c.BTCTestnet4EsploraURL
-	}
-	return upstreams
+	return c.BTCEsploraURL != ""
 }
 
 // HederaEnabled reports whether a custom Hedera Mirror Node URL is configured.
@@ -472,28 +427,25 @@ func (c *Config) HederaEnabled() bool {
 	return c.HederaMirrorURL != ""
 }
 
-// validateBitcoin checks explicitly configured upstreams in every environment.
-// Bitcoin may remain disabled. Only loopback development URLs may use HTTP.
+// validateBitcoin enforces Bitcoin invariants in production: an Esplora URL
+// must be present and must use HTTPS (mempool.space is always HTTPS; a plain
+// HTTP URL would expose data in transit).
 func (c *Config) validateBitcoin() []string {
 	var errs []string
-	settings := map[string]string{"BTC_ESPLORA_URL": c.BTCEsploraURL, "BTC_MAINNET_ESPLORA_URL": c.BTCMainnetEsploraURL, "BTC_TESTNET4_ESPLORA_URL": c.BTCTestnet4EsploraURL}
-	for name, value := range settings {
-		if value == "" {
-			continue
-		}
-		u, err := url.Parse(value)
-		if err != nil || u.Hostname() == "" || (u.Scheme != "https" && u.Scheme != "http") || u.Fragment != "" {
-			errs = append(errs, name+" must be a valid https URL without a fragment")
-		} else if u.Scheme == "http" && u.Hostname() != "127.0.0.1" && u.Hostname() != "localhost" && u.Hostname() != "::1" {
-			errs = append(errs, name+" must use https for a non-loopback host")
+	if !c.BTCEnabled() {
+		return nil
+	}
+	u, err := url.Parse(c.BTCEsploraURL)
+	if err != nil || (u.Scheme != "https" && u.Scheme != "http") {
+		errs = append(errs, "BTC_ESPLORA_URL must be a valid https URL")
+	} else if u.Scheme == "http" {
+		host := u.Hostname()
+		if host != "127.0.0.1" && host != "localhost" && host != "::1" {
+			errs = append(errs, "BTC_ESPLORA_URL must use https for a non-loopback host")
 		}
 	}
-	if c.BTCEsploraURL != "" {
-		if c.BTCNetwork != BitcoinNetworkMainnet && c.BTCNetwork != BitcoinNetworkTestnet4 {
-			errs = append(errs, "BTC_NETWORK must be mainnet or testnet4 when BTC_ESPLORA_URL is set")
-		} else if explicit := c.BitcoinUpstreams()[c.BTCNetwork]; strings.TrimRight(explicit, "/") != strings.TrimRight(c.BTCEsploraURL, "/") {
-			errs = append(errs, "BTC_ESPLORA_URL conflicts with the explicit upstream for BTC_NETWORK")
-		}
+	if c.BTCNetwork != BitcoinNetworkMainnet && c.BTCNetwork != BitcoinNetworkTestnet4 {
+		errs = append(errs, "BTC_NETWORK must be \""+BitcoinNetworkMainnet+"\" or \""+BitcoinNetworkTestnet4+"\"")
 	}
 	return errs
 }
@@ -513,23 +465,4 @@ func (c *Config) RefreshCookieName() string {
 		return "__Host-qd_rt"
 	}
 	return "qd_rt"
-}
-
-func (c *Config) validateHedera() []string {
-	var errs []string
-	for name, value := range map[string]string{"HEDERA_MIRROR_URL": c.HederaMirrorURL, "HEDERA_MAINNET_MIRROR_URL": c.HederaMainnetMirrorURL} {
-		if value == "" {
-			continue
-		}
-		u, err := url.Parse(value)
-		if err != nil || u.Hostname() == "" || u.Fragment != "" || (u.Scheme != "https" && !(u.Scheme == "http" && (u.Hostname() == "localhost" || u.Hostname() == "127.0.0.1" || u.Hostname() == "::1"))) {
-			errs = append(errs, name+" must use HTTPS or loopback HTTP")
-			continue
-		}
-		host := strings.ToLower(u.Hostname())
-		if name == "HEDERA_MAINNET_MIRROR_URL" && strings.HasPrefix(host, "testnet.") || name == "HEDERA_MIRROR_URL" && strings.HasPrefix(host, "mainnet") {
-			errs = append(errs, name+" points to another Hedera network")
-		}
-	}
-	return errs
 }

@@ -46,7 +46,7 @@ export interface BitcoinDataSource {
   getRawTransaction?(txid: string): Promise<string>;
   isAddressUsed?(address: string): Promise<boolean>;
   getFees(): Promise<BtcFeeEstimates>;
-  getTransaction(hash: string): Promise<(TxLookup & { confirmations: number }) | null>;
+  getTransaction(hash: string): Promise<TxLookup | null>;
   getHistory(address: string, cursor?: string): Promise<Page<ActivityItem>>;
   getWalletHistory?(addresses: readonly string[], cursor?: string): Promise<Page<ActivityItem>>;
   broadcast(rawHex: string): Promise<string>;

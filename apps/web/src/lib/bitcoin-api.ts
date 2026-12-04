@@ -6,7 +6,6 @@ import { scriptPubKeyHex } from '@qd/bitcoin';
 import { getApi } from './api';
 import { bitcoinWalletHistory } from './bitcoin-history';
 import { ApiError } from '@qd/rpc';
-import { assertBitcoinNetwork, assertLiveBitcoinFees } from './bitcoin-readiness';
 
 /**
  * Sats arrive as decimal strings; the adapter works in bigint only.
@@ -25,66 +24,38 @@ function toUtxo(u: ApiBtcUtxo, scriptPubKey: string): BtcUtxo {
 }
 
 /**
- * Bitcoin data source backed by wallet-api's per-network Esplora connection.
- * The browser sends public addresses and signed transactions to this boundary;
- * private key material stays in the local vault.
+ * Bitcoin data source backed by wallet-api, which owns the Core connection.
+ * The client never talks to Bitcoin Core, and no key material crosses this
+ * boundary: addresses in, PSBTs out.
  */
 export function createBitcoinDataSource(chain: BitcoinNetworkName): BitcoinDataSource {
-  let verifiedUntil = 0;
-  let checking: Promise<void> | undefined;
-  const ensureNetwork = async (fresh = false) => {
-    if (!fresh && Date.now() < verifiedUntil) return;
-    if (!fresh && checking) return checking;
-    const check = assertBitcoinNetwork(chain).then(
-      () => {
-        verifiedUntil = Date.now() + 30_000;
-      },
-      (error) => {
-        verifiedUntil = 0;
-        throw error;
-      },
-    );
-    checking = check;
-    try {
-      await check;
-    } finally {
-      if (checking === check) checking = undefined;
-    }
-  };
   return {
     chain,
 
     async getRawTransaction(txid: string): Promise<string> {
-      await ensureNetwork();
       return (await (await getApi()).btcRawTransaction(chain, txid)).raw;
     },
     async isAddressUsed(address: string): Promise<boolean> {
-      await ensureNetwork();
       return (await (await getApi()).btcAddressUsed(chain, address)).used;
     },
 
     async getTipHeight(): Promise<bigint> {
-      await ensureNetwork();
       const { fees } = await (await getApi()).btcFees(chain);
-      assertLiveBitcoinFees(fees);
       return BigInt(fees.tipHeight);
     },
 
     async getUtxos(address: string): Promise<BtcUtxo[]> {
-      await ensureNetwork();
       const { utxos } = await (await getApi()).btcUtxos(chain, address);
       // Esplora's UTXO endpoint does not include scriptPubKey; we build it
       // from the address. Every UTXO from /address/{address}/utxo pays that
       // address according to the provider. Raw previous-output verification
       // independently checks this claim before any signature is released.
       const spk = scriptPubKeyHex(address);
-      return utxos.map((u) => toUtxo(u, spk));
+      return utxos.map(u => toUtxo(u, spk));
     },
 
     async getFees(): Promise<BtcFeeEstimates> {
-      await ensureNetwork();
       const { fees } = await (await getApi()).btcFees(chain);
-      assertLiveBitcoinFees(fees);
       return {
         low: fees.low,
         market: fees.market,
@@ -94,15 +65,11 @@ export function createBitcoinDataSource(chain: BitcoinNetworkName): BitcoinDataS
       };
     },
 
-    async getTransaction(hash: string): Promise<(TxLookup & { confirmations: number }) | null> {
-      await ensureNetwork();
+    async getTransaction(hash: string): Promise<TxLookup | null> {
       try {
         const tx = await (await getApi()).btcTransaction(chain, hash);
-        if (!Number.isSafeInteger(tx.confirmations) || tx.confirmations < 0)
-          throw new Error('Invalid Bitcoin confirmation count');
         return {
           hash: tx.txid,
-          confirmations: tx.confirmations,
           status: mapStatus(tx.status, tx.confirmations),
           ...(tx.blockHeight !== undefined ? { blockNumber: BigInt(tx.blockHeight) } : {}),
           ...(tx.fee !== undefined ? { fee: BigInt(tx.fee) } : {}),
@@ -116,36 +83,20 @@ export function createBitcoinDataSource(chain: BitcoinNetworkName): BitcoinDataS
     },
 
     async getHistory(address: string, cursor?: string): Promise<Page<ActivityItem>> {
-      await ensureNetwork();
       const res = await (await getApi()).btcHistory(chain, address, cursor);
-      return {
-        items: res.items,
-        ...(res.nextCursor ? { nextCursor: res.nextCursor } : {}),
-      };
+      return { items: res.items, ...(res.nextCursor ? { nextCursor: res.nextCursor } : {}) };
     },
 
-    async getWalletHistory(
-      addresses: readonly string[],
-      cursor?: string,
-    ): Promise<Page<ActivityItem>> {
-      await ensureNetwork();
+    async getWalletHistory(addresses: readonly string[], cursor?: string): Promise<Page<ActivityItem>> {
       const api = await getApi();
-      return bitcoinWalletHistory(
-        addresses,
-        cursor,
+      return bitcoinWalletHistory(addresses, cursor,
         async (address, next) => {
           const result = await api.btcHistory(chain, address, next);
-          return {
-            items: result.items,
-            ...(result.nextCursor ? { nextCursor: result.nextCursor } : {}),
-          };
-        },
-        (txid) => api.btcTransaction(chain, txid),
-      );
+          return { items: result.items, ...(result.nextCursor ? { nextCursor: result.nextCursor } : {}) };
+        }, txid => api.btcTransaction(chain, txid));
     },
 
     async broadcast(rawHex: string): Promise<string> {
-      await ensureNetwork(true);
       const { txid } = await (await getApi()).btcBroadcast(chain, rawHex);
       return txid;
     },

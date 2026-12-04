@@ -95,14 +95,6 @@
   ],
   "hederaNetworks": [
     {
-      "id": "hedera-mainnet",
-      "chain": "mainnet",
-      "name": "Hedera",
-      "kind": "mainnet",
-      "nativeSymbol": "HBAR",
-      "nativeDecimals": 8
-    },
-    {
       "id": "hedera-testnet",
       "chain": "testnet",
       "name": "Hedera Testnet",

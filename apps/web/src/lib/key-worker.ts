@@ -1,7 +1,4 @@
 /// <reference lib="webworker" />
-import { validatePersonalHederaPayload } from '@qd/hedera';
-import { localRemovalSafety, removalBlockers } from './removal-safety';
-
 /**
  * KeyWorker (spec §7.2). The only place in the web app where the recovery phrase
  * and derived keys exist in plaintext. The UI thread talks to it via messages and
@@ -458,7 +455,6 @@ const handlers: { [K in VaultOp]: (args: VaultOps[K]['req']) => Promise<VaultOps
     touch();
 
     if (request.payload.kind === 'hedera-transfer') {
-      validatePersonalHederaPayload(request.payload);
       const { payload, confirmation, account } = request;
       // Security guards
       const ACCOUNT_RE = /^\d+\.\d+\.\d+$/;
@@ -489,8 +485,6 @@ const handlers: { [K in VaultOp]: (args: VaultOps[K]['req']) => Promise<VaultOps
     }
 
     if (request.payload.kind === 'hedera-account-create') {
-      if (request.payload.walletHdIndex !== request.account.hdIndex) throw new OpError('INVALID_PAYLOAD','Hedera account index changed');
-      validatePersonalHederaPayload(request.payload, keyring.hederaPublicKey(request.account.hdIndex));
       const { payload, confirmation, account } = request;
       // Consume the confirmation token — binds signed bytes to what was reviewed.
       confirmations.consume(confirmation, payload);
@@ -596,14 +590,7 @@ const handlers: { [K in VaultOp]: (args: VaultOps[K]['req']) => Promise<VaultOps
     touch();
   },
 
-  async removalStatus() {
-    return localRemovalSafety();
-  },
-
   async wipe() {
-    if (removalBlockers(await localRemovalSafety(), 0).length) {
-      throw new OpError('REMOVAL_UNSAFE', 'Keep this device: signing recovery records are still present.');
-    }
     lock();
     backedUp = false;
     await kv.clear();

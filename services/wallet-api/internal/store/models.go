@@ -131,7 +131,6 @@ const (
 )
 
 type Address struct {
-	Network       string // Hedera ledger; legacy empty values mean Testnet.
 	ID            uuid.UUID
 	AccountID     uuid.UUID
 	NetworkFamily NetworkFamily

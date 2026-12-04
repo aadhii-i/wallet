@@ -68,10 +68,6 @@ export default defineConfig({
         ENABLE_PASSWORD_RECOVERY: 'true',
         ALLOWED_ORIGINS: 'http://localhost:3100',
         PRICE_PROVIDER: 'static',
-        // This disposable local node has no provider quota. Let history catch up
-        // within browser-test deadlines, below the provider pool’s 50 RPS total
-        // allowance. Production keeps its conservative background rate.
-        RPC_BACKGROUND_RPS: '10',
         EVM_RPC_11155111: `anvil=http://127.0.0.1:${ANVIL_PORT}`,
         RELAYER_PRIVATE_KEY_11155111: ANVIL_RELAYER_KEY,
       },

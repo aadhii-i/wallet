@@ -15,44 +15,25 @@ func serviceUnavailable(w http.ResponseWriter, r *http.Request, code, detail str
 
 // Handlers serves the Hedera endpoints.
 type Handlers struct {
-	svc      *Service
-	services map[string]*Service
+	svc *Service
 }
 
 // NewHandlers builds the Hedera HTTP handlers.
 func NewHandlers(svc *Service) *Handlers {
-	return NewNetworkHandlers(map[string]*Service{"testnet": svc})
-}
-
-// NewNetworkHandlers keeps the two ledgers separate. Unknown networks fail closed.
-func NewNetworkHandlers(services map[string]*Service) *Handlers {
-	selected := map[string]*Service{}
-	for network, svc := range services {
-		if svc != nil && svc.Network() == network {
-			selected[network] = svc
-		}
-	}
-	return &Handlers{svc: selected["testnet"], services: selected}
-}
-func (h *Handlers) resolve(w http.ResponseWriter, r *http.Request) *Service {
-	network := chi.URLParam(r, "network")
-	svc := h.services[network]
-	if svc == nil {
-		httpx.NotFound(w, r, "NOT_FOUND", "")
-	}
-	return svc
+	return &Handlers{svc: svc}
 }
 
 // GetBalance implements GET /v1/hedera/{network}/account/{accountId}/balance.
-// The selected ledger must have its own configured service.
+// Only "testnet" is supported in this phase; any other value returns 404.
 func (h *Handlers) GetBalance(w http.ResponseWriter, r *http.Request) {
-	svc := h.resolve(w, r)
-	if svc == nil {
+	network := chi.URLParam(r, "network")
+	if network != "testnet" {
+		httpx.NotFound(w, r, "NOT_FOUND", "")
 		return
 	}
 
 	accountID := chi.URLParam(r, "accountId")
-	balance, err := svc.GetAccountBalance(r.Context(), accountID)
+	balance, err := h.svc.GetAccountBalance(r.Context(), accountID)
 	if err != nil {
 		switch {
 		case errors.Is(err, ErrInvalidAccountID):
@@ -65,10 +46,6 @@ func (h *Handlers) GetBalance(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if r.URL.Query().Get("exact") == "true" {
-		httpx.WriteJSON(w, 200, map[string]any{"accountId": balance.AccountID, "tinybars": strconv.FormatInt(balance.Tinybars, 10), "hbar": balance.HbarDisplay})
-		return
-	}
 	httpx.WriteJSON(w, http.StatusOK, map[string]any{
 		"accountId": balance.AccountID,
 		"tinybars":  balance.Tinybars,
@@ -77,18 +54,19 @@ func (h *Handlers) GetBalance(w http.ResponseWriter, r *http.Request) {
 }
 
 // GetHistory implements GET /v1/hedera/{network}/account/{accountId}/history.
-// The selected ledger must have its own configured service. The
+// Only "testnet" is supported in this phase; any other value returns 404. The
 // optional ?cursor= query param pages through older transactions.
 func (h *Handlers) GetHistory(w http.ResponseWriter, r *http.Request) {
-	svc := h.resolve(w, r)
-	if svc == nil {
+	network := chi.URLParam(r, "network")
+	if network != "testnet" {
+		httpx.NotFound(w, r, "NOT_FOUND", "")
 		return
 	}
 
 	accountID := chi.URLParam(r, "accountId")
 	cursor := r.URL.Query().Get("cursor")
 
-	page, err := svc.GetTransactionHistory(r.Context(), accountID, cursor)
+	page, err := h.svc.GetTransactionHistory(r.Context(), accountID, cursor)
 	if err != nil {
 		switch {
 		case errors.Is(err, ErrInvalidAccountID):

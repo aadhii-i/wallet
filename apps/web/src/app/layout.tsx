@@ -7,7 +7,7 @@ const inter = Inter({ subsets: ['latin'], variable: '--font-inter', display: 'sw
 const mono = JetBrains_Mono({ subsets: ['latin'], variable: '--font-jetbrains', display: 'swap' });
 
 export const metadata: Metadata = {
-  title: 'Chamelo',
+  title: 'QD Wallet',
   description: 'Non-custodial multi-chain wallet',
   robots: { index: false, follow: false },
   referrer: 'no-referrer',

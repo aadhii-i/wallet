@@ -148,7 +148,7 @@ export function TransactionReceiptCard({ wallet, proposal: p, verifiedOnDevice }
       <header className="mb-2 flex items-center gap-2">
         <span className="grid h-7 w-7 place-items-center rounded-md bg-primary text-xs font-bold text-white">QD</span>
         <div>
-          <p className="text-xs text-primary">Chamelo</p>
+          <p className="text-xs text-primary">QD Wallet</p>
           <h4 className="font-semibold">{receiptTitle(network)}</h4>
         </div>
         <span className="ml-auto rounded-full bg-success-soft px-2 py-0.5 text-xs font-medium text-success">Status: Confirmed</span>

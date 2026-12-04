@@ -47,7 +47,7 @@ test('renders Ethereum Sepolia history served by wallet-api', async ({ page }) =
   await funded.click();
   await page.keyboard.press('Escape');
 
-  await expect(page.getByRole('region', { name: /^Balance on / })).toContainText('SepoliaETH', { timeout: 40_000 });
+  await expect(page.getByLabel('Total balance')).toContainText('SepoliaETH', { timeout: 40_000 });
 
   type ActivityBody = { url: string; status: number; items: Array<{ flags?: unknown }>; historyUnavailable: boolean };
   const bodies: ActivityBody[] = [];

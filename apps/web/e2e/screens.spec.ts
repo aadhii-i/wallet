@@ -11,7 +11,7 @@ for (const scheme of ['dark', 'light'] as const) {
     await page.emulateMedia({ colorScheme: scheme });
     const shot = (name: string) => page.screenshot({ path: `test-results/screens/${info.project.name}-${scheme}-${name}.png` });
     await page.goto('/onboarding');
-    await expect(page.getByRole('heading', { name: 'A multi-chain wallet. Built to adapt.' })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Welcome to QD Wallet' })).toBeVisible();
     await shot('01-welcome');
     await page.getByRole('link', { name: 'Log in with password' }).click();
     await page.getByRole('link', { name: 'Forgot password? Use your recovery phrase' }).click();
@@ -21,8 +21,9 @@ for (const scheme of ['dark', 'light'] as const) {
     await page.getByLabel('New password', { exact: true }).fill(PW);
     await page.getByLabel('Confirm password').fill(PW);
     await page.getByRole('button', { name: 'Import wallet' }).click();
+    // ADR 0025: a phrase that already has an account ends on "Your account is back".
     await page.getByRole('button', { name: /^(Open wallet|Continue)$/ }).click({ timeout: 30_000 });
-    await expect(page.getByRole('region', { name: /^Balance on / })).toContainText('$', { timeout: 30_000 });
+    await expect(page.getByLabel('Total balance')).toContainText('$', { timeout: 30_000 });
     await page.waitForTimeout(800);
     await shot('03-home');
     await page.getByRole('button', { name: /Account: / }).click();

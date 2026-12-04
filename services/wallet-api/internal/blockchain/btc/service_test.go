@@ -94,48 +94,46 @@ func TestFeesEndpointShape(t *testing.T) {
 	}
 }
 
-func TestFeesRejectEstimatesAboveOperatorLimit(t *testing.T) {
+func TestFeesAreClampedIntoTheConfiguredBand(t *testing.T) {
 	f := newFakeEsplora(t)
 	f.onText("/blocks/tip/height", "800000")
-	f.onJSON("/fee-estimates", map[string]float64{"1": 5000, "6": 20, "1008": 10})
-	r := do(t, newBTCRouter(NewHandlers(f.service(NetworkMainnet, 2, 500))), http.MethodGet, "/v1/btc/mainnet/fees", "")
-	if r.Code != 503 || decodeJSON(t, r)["code"] != "BTC_FEE_CAP_EXCEEDED" {
-		t.Fatal("capped estimates were presented as current fees")
+	// Return rates outside the [2, 500] band.
+	f.onJSON("/fee-estimates", map[string]float64{
+		"1": 5000, "6": 0, "1008": 50000,
+	})
+	router := newBTCRouter(NewHandlers(f.service(NetworkMainnet, 2, 500)))
+
+	rec := do(t, router, http.MethodGet, "/v1/btc/mainnet/fees", "")
+	fees := decodeJSON(t, rec)["fees"].(map[string]any)
+	if fees["low"].(float64) != 500 {
+		t.Fatalf("expected low clamped to max=500, got %v", fees["low"])
+	}
+	if fees["market"].(float64) != 2 {
+		t.Fatalf("expected market clamped to floor=2, got %v", fees["market"])
+	}
+	if fees["aggressive"].(float64) != 500 {
+		t.Fatalf("expected aggressive clamped to max=500, got %v", fees["aggressive"])
 	}
 }
-func TestFeesDoNotInventRatesWhenUpstreamIsUnavailable(t *testing.T) {
-	for _, kind := range []string{"unavailable", "empty", "zero", "tip-unavailable"} {
-		t.Run(kind, func(t *testing.T) {
-			f := newFakeEsplora(t)
-			if kind != "tip-unavailable" {
-				f.onText("/blocks/tip/height", "800000")
-			}
-			switch kind {
-			case "empty":
-				f.onJSON("/fee-estimates", map[string]float64{})
-			case "zero":
-				f.onJSON("/fee-estimates", map[string]float64{"1": 0, "6": 0, "1008": 0})
-			case "tip-unavailable":
-				f.onJSON("/fee-estimates", map[string]float64{"1": 3, "6": 2, "1008": 1})
-			}
-			r := do(t, newBTCRouter(NewHandlers(f.service(NetworkMainnet, 1, 500))), http.MethodGet, "/v1/btc/mainnet/fees", "")
-			if r.Code != 503 || decodeJSON(t, r)["code"] != "BTC_FEES_UNAVAILABLE" {
-				t.Fatal("unavailable fees were presented as a usable quote")
-			}
-		})
-	}
-}
-func TestLiveFeesRespectTheOperatorMinimum(t *testing.T) {
+
+func TestFeesFallBackToTheFloorWhenEstimatesUnavailable(t *testing.T) {
 	f := newFakeEsplora(t)
 	f.onText("/blocks/tip/height", "800000")
-	f.onJSON("/fee-estimates", map[string]float64{"1": 1, "6": 1, "1008": 1})
-	r := do(t, newBTCRouter(NewHandlers(f.service(NetworkMainnet, 2, 500))), http.MethodGet, "/v1/btc/mainnet/fees", "")
-	if r.Code != 200 {
-		t.Fatal("live quote rejected")
+	// fee-estimates returns an error.
+	f.on("/fee-estimates", func(w http.ResponseWriter, r *http.Request) {
+		http.Error(w, "service unavailable", http.StatusServiceUnavailable)
+	})
+	router := newBTCRouter(NewHandlers(f.service(NetworkMainnet, 3, 500)))
+
+	rec := do(t, router, http.MethodGet, "/v1/btc/mainnet/fees", "")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected 200 even when estimates are unavailable, got %d", rec.Code)
 	}
-	fees := decodeJSON(t, r)["fees"].(map[string]any)
-	if fees["live"] != true || fees["market"] != float64(2) {
-		t.Fatal("live quote did not respect operator floor")
+	fees := decodeJSON(t, rec)["fees"].(map[string]any)
+	for _, key := range []string{"low", "market", "aggressive"} {
+		if fees[key].(float64) != 3 {
+			t.Fatalf("expected %s to fall back to floor=3, got %v", key, fees[key])
+		}
 	}
 }
 
@@ -296,7 +294,6 @@ func TestHistoryDirectionOut(t *testing.T) {
 
 func TestTransactionEndpointShape(t *testing.T) {
 	f := newFakeEsplora(t)
-	f.onText("/blocks/tip/height", "800000")
 	f.onJSON("/tx/"+testTxID, &EsploraTx{
 		TxID: testTxID,
 		Fee:  100000,
@@ -323,9 +320,6 @@ func TestTransactionEndpointShape(t *testing.T) {
 		t.Fatalf("expected 200, got %d (%s)", rec.Code, rec.Body.String())
 	}
 	body := decodeJSON(t, rec)
-	if body["confirmations"] != float64(11) {
-		t.Fatal("confirmation count was not calculated from the current tip")
-	}
 	if body["txid"] != testTxID {
 		t.Fatalf("unexpected txid: %v", body["txid"])
 	}

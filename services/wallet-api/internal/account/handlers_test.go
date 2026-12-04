@@ -42,7 +42,7 @@ func newServer(t *testing.T) (*httptest.Server, store.Store) {
 	return newServerWithVerifier(t, nil)
 }
 
-func newServerWithVerifier(t *testing.T, verifier account.HederaAccountVerifier, mainnet ...account.HederaAccountVerifier) (*httptest.Server, store.Store) {
+func newServerWithVerifier(t *testing.T, verifier account.HederaAccountVerifier) (*httptest.Server, store.Store) {
 	t.Helper()
 	dir := t.TempDir()
 	km, err := security.NewLocalDevKeyManager(dir, false)
@@ -55,9 +55,6 @@ func newServerWithVerifier(t *testing.T, verifier account.HederaAccountVerifier,
 	authH := auth.NewHandlers(authSvc, []string{testOrigin}, false, auth.CookieNames{Access: "qd_at", Refresh: "qd_rt"}, csrfKey, []byte("ip-key"), nil)
 	acctSvc := account.NewService(st)
 	acctH := account.NewHandlers(acctSvc, st, verifier)
-	if len(mainnet) == 1 {
-		acctH.SetHederaMainnetVerifier(mainnet[0])
-	}
 
 	r := chi.NewRouter()
 	r.Post("/v1/auth/challenge", authH.CreateChallenge)
@@ -460,34 +457,5 @@ func TestRegisterHederaAddress_UnknownAccountIsNotFound(t *testing.T) {
 	}
 	if verifier.calls != 0 {
 		t.Errorf("verifier calls = %d, want 0 (no ownership check for an unknown account)", verifier.calls)
-	}
-}
-
-// A numeric Hedera account ID must never be registered using another ledger's verifier.
-func TestRegisterHederaMainnetUsesOnlyItsConfiguredVerifier(t *testing.T) {
-	for _, enabled := range []bool{false, true} {
-		t.Run(strconv.FormatBool(enabled), func(t *testing.T) {
-			testnet, mainnet := &stubHederaVerifier{}, &stubHederaVerifier{}
-			var selected account.HederaAccountVerifier
-			if enabled {
-				selected = mainnet
-			}
-			srv, _ := newServerWithVerifier(t, testnet, selected)
-			u := registerUser(t, srv.URL)
-			_, id := createWalletAndAccount(t, srv, u)
-			request := hederaRegistrationBody("0.0.123", "02769c7b5ad457fb3f57a78a1b783ea0c8d207d3f7c4fb2a08bed8c1cb4016a956")
-			request["network"] = "mainnet"
-			resp, body := putJSON(t, u.client, srv.URL+"/v1/accounts/"+id+"/addresses", request, map[string]string{"X-CSRF-Token": u.csrf})
-			want := http.StatusServiceUnavailable
-			if enabled {
-				want = http.StatusOK
-			}
-			if resp.StatusCode != want || testnet.calls != 0 {
-				t.Fatalf("wrong verifier or response: %d %v", resp.StatusCode, body)
-			}
-			if enabled && (mainnet.calls != 1 || body["network"] != "mainnet") {
-				t.Fatal("mainnet metadata or verifier missing", body)
-			}
-		})
 	}
 }

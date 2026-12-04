@@ -26,7 +26,7 @@ const NEW_TESTNETS = [
  * EVM-only `GET /v1/networks`; see lib/network-filter.ts). Full accessible-name
  * prefixes, so `Bitcoin BTC` does not also match `Bitcoin Testnet4 BTC`.
  */
-const NON_EVM = ['Bitcoin BTC', 'Bitcoin Testnet4 BTC', 'Hedera HBAR', 'Hedera Testnet HBAR'];
+const NON_EVM = ['Bitcoin BTC', 'Bitcoin Testnet4 BTC', 'Hedera Testnet HBAR'];
 
 /**
  * An option's accessible name is "<chain name> <symbol> · no real value" — the
