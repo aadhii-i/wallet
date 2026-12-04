@@ -6,13 +6,17 @@
 
 [[IgnoredVulns]]
 id = "GHSA-848j-6mx2-7j84"
-ignoreUntil = 2027-02-21
+effectiveUntil = 2027-02-21
 reason = """
-elliptic 6.6.1: ECDSA signatures with a truncated nonce. No fixed version exists.
-It reaches the web app only through @hashgraph/sdk -> @ethersproject/abi
--> @ethersproject/signing-key, which the SDK uses to encode contract-call ABI
-data. No wallet key is ever signed with it: EVM signing (packages/wallet-core
-hd-signer.ts) and Hedera ECDSA signing (@hashgraph/cryptography) both use
-@noble/curves. Re-check on expiry, or as soon as a patched elliptic or an SDK
-release without it is available.
+Revalidated 2026-12-03: elliptic 6.6.1 has no published fixed version.
+@hashgraph/sdk 2.81.0 uses @ethersproject/abi 5.8.0 for contract ABI coding;
+that dependency chain brings @ethersproject/signing-key and elliptic transitively.
+The inspected wallet signing paths do not use elliptic: EVM signing in
+packages/wallet-core/src/signer/hd-signer.ts uses @noble/curves. Individual
+Hedera signing and payer-account creation use SDK cryptography 1.17.0 (the
+hiero-ledger alias), whose compiled ECDSA implementation uses @noble/curves.
+Native shared Hedera signing in packages/hedera/src/shared.ts also uses
+@noble/curves directly. No inspected signing path passes wallet keys to ethers
+SigningKey. Re-check if a signing path changes, on expiry, or as soon as a
+patched elliptic or an SDK release without it is available.
 """
