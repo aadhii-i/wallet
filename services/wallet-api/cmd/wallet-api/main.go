@@ -308,7 +308,7 @@ func run() error {
 	if hederaMainnetSvc != nil {
 		acctHandlers.SetHederaMainnetVerifier(hederaMainnetSvc)
 	}
-	sharedHandlers := sharedwallet.NewHandlers(sharedwallet.NewService(st)).WithOrigins(cfg.AllowedOrigins)
+	sharedHandlers := sharedwallet.NewHandlers(sharedwallet.NewService(st).WithDKG(cfg.EnableDKG)).WithOrigins(cfg.AllowedOrigins)
 
 	// --- Shared-wallet relayer: submits verified Raccoon signatures to QdAccount.
 	// Relayer keys are used only when shared wallets are enabled, and only for

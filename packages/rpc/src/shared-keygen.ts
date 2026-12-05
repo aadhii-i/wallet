@@ -18,7 +18,10 @@ export interface KeyGenerationSummary {
   threshold: number;
   parties: number;
   membershipVersion: number;
+  /** For mode "dkg", the owner who started it; nobody deals. */
   dealerParticipantId: string;
+  /** "dealer" (ADR 0018) or "dkg" (ADR 0027). Older servers omit it: dealer. */
+  mode?: 'dealer' | 'dkg';
   fingerprint: string | null;
   keysRegistered: number;
   provisioned: number;
@@ -40,6 +43,8 @@ export interface KeygenParticipant {
 export interface KeyGeneration extends KeyGenerationSummary {
   participants: KeygenParticipant[];
   me: { participantId: string; partyIndex: number } | null;
+  /** ADR 0027: progress of a distributed key generation (mode "dkg" only). */
+  dkg?: import('./shared-dkg').DkgProgress;
 }
 
 export interface SharedWalletKey {

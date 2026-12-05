@@ -54,8 +54,9 @@ var (
 )
 
 type Service struct {
-	store store.Store
-	now   func() time.Time
+	store     store.Store
+	now       func() time.Time
+	enableDKG bool // ADR 0027; see WithDKG
 }
 
 func NewService(st store.Store) *Service {

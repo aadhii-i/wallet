@@ -34,10 +34,13 @@ import {
   encodeDkgPrivate,
   encodeDkgT,
   encodeKeyShare,
+  encodePublicKey,
   masterKeyFingerprint,
+  QdParty,
   type DkgState,
   type KeyShare,
 } from '@qd/qd-crypto';
+import { sha256 } from '@noble/hashes/sha2.js';
 import { sha3_256 } from '@noble/hashes/sha3.js';
 import { bytesToHex, concatBytes } from '@noble/hashes/utils.js';
 import { fromBase64Url, toBase64Url, utf8ToBytes, wipe } from '../encoding';
@@ -68,7 +71,14 @@ interface PartyStateJson {
   chaincode?: string;
   seedsOut?: string[];
   t?: string;
+  commitT?: string;
+  /** Sealed envelopes (ciphertext), kept so an interrupted upload can be retried. */
+  outbox?: { to: number; enc: string; ct: string }[];
   share?: string;
+  fingerprint?: string;
+  trialPublicKey?: string;
+  /** hex SHA-256 over SHA-256(enc‖ct) of each incoming envelope, in sender order (signed in "combined"). */
+  incomingDigest?: string;
 }
 
 const te = new TextEncoder();
@@ -139,6 +149,8 @@ export async function dkgRound3(
   recipientKeys: Uint8Array[],
 ): Promise<{ state: Uint8Array; commitT: string; envelopes: { to: number; enc: string; ct: string }[] }> {
   const s = fromJson(stateBytes, c);
+  // Retried after an interrupted upload: the secret piece is gone, resend the same ciphertexts.
+  if (s.t && s.commitT && s.outbox) return { state: stateBytes, commitT: s.commitT, envelopes: s.outbox };
   if (s.t) throw fail('This party already contributed');
   needAll(commitsR, c, 'commitments');
   needAll(rs, c, 'reveals');
@@ -169,6 +181,8 @@ export async function dkgRound3(
     chaincode: toBase64Url(chaincode),
     seedsOut: state.seedsOut!.map(toBase64Url),
     t: toBase64Url(encodeDkgT(contrib.t)),
+    commitT: toBase64Url(contrib.commitment),
+    outbox: envelopes,
   };
   return { state: toJson(next), commitT: toBase64Url(contrib.commitment), envelopes };
 }
@@ -193,10 +207,12 @@ export async function dkgRound4Combine(
   ts: string[],
   incoming: { from: number; enc: string; ct: string }[],
   recipientPrivateKey: Uint8Array,
-): Promise<{ state: Uint8Array; fingerprint: string }> {
+): Promise<{ state: Uint8Array; fingerprint: string; trialPublicKey: string; incomingDigest: string }> {
   const s = fromJson(stateBytes, c);
   if (!s.t || !s.seedA || !s.chaincode || !s.seedsOut) throw fail('This party has not contributed yet');
-  if (s.share) throw fail('This party already combined');
+  if (s.share && s.fingerprint && s.trialPublicKey && s.incomingDigest) {
+    return { state: stateBytes, fingerprint: s.fingerprint, trialPublicKey: s.trialPublicKey, incomingDigest: s.incomingDigest };
+  }
   needAll(commitsT, c, 'commitments');
   needAll(ts, c, 'public pieces');
   needAll(incoming, c, 'envelopes');
@@ -228,11 +244,15 @@ export async function dkgRound4Combine(
   const key = wrap(() => dkgCombine(state, fromBase64Url(s.seedA!), fromBase64Url(s.chaincode!), tVecs, messages));
   const encoded = encodeKeyShare(key);
   const fingerprint = bytesToHex(masterKeyFingerprint(key));
+  const trialPublicKey = toBase64Url(encodePublicKey(new QdParty(key).publicKey(DKG_TRIAL_DERIVATION_INDEX)));
   for (const m of messages) for (const p of m.share) p.fill(0);
   for (const p of key.share) p.fill(0);
-  const next: PartyStateJson = { ...s, share: toBase64Url(encoded) };
+  // The outbox is no longer needed once every party combined; drop it with the rest at the end.
+  const incomingDigest = dkgIncomingDigest(incoming);
+  const { outbox: _sent, ...rest } = s; // no longer needed once combined
+  const next: PartyStateJson = { ...rest, share: toBase64Url(encoded), fingerprint, trialPublicKey, incomingDigest };
   wipe(encoded);
-  return { state: toJson(next), fingerprint };
+  return { state: toJson(next), fingerprint, trialPublicKey, incomingDigest };
 }
 
 /** SECRET result: the combined share, once R4 is done. */
@@ -245,6 +265,26 @@ export function dkgShare(c: DkgCeremony, stateBytes: Uint8Array): KeyShare {
   } finally {
     wipe(b);
   }
+}
+
+/** SHA-256 over SHA-256(enc‖ct) of each envelope, in sender order (hex); the server computes the same. */
+export function dkgIncomingDigest(incoming: { from: number; enc: string; ct: string }[]): string {
+  const sorted = [...incoming].sort((a, b) => a.from - b.from);
+  return bytesToHex(sha256(concatBytes(...sorted.map((e) => sha256(concatBytes(fromBase64Url(e.enc), fromBase64Url(e.ct)))))));
+}
+
+/** The agreed result after R4 (public): fingerprint, trial public key and incoming digest. */
+export function dkgCombined(c: DkgCeremony, stateBytes: Uint8Array): { fingerprint: string; trialPublicKey: string; incomingDigest: string } | undefined {
+  const s = fromJson(stateBytes, c);
+  return s.fingerprint && s.trialPublicKey && s.incomingDigest
+    ? { fingerprint: s.fingerprint, trialPublicKey: s.trialPublicKey, incomingDigest: s.incomingDigest }
+    : undefined;
+}
+
+/** R1 retried: the commitment for a stored state. */
+export function dkgCommitmentR(c: DkgCeremony, stateBytes: Uint8Array): string {
+  const s = fromJson(stateBytes, c);
+  return toBase64Url(commitR(s.index, fromBase64Url(s.r)));
 }
 
 /** The party index a stored state belongs to. */

@@ -22,6 +22,9 @@ func (h *Handlers) keygenRoutes(r chi.Router) {
 	r.Get(base+"/{keygenId}/envelope", h.myEnvelope)
 	r.Post(base+"/{keygenId}/acknowledge", h.acknowledgeShare)
 	r.Post(base+"/{keygenId}/fail", h.failKeygen)
+	// Distributed key generation (ADR 0027). One message per request.
+	r.Post(base+"/{keygenId}/dkg", h.submitDkg)
+	r.Get(base+"/{keygenId}/dkg/{kind}", h.dkgMessages)
 }
 
 func hexOrNil(b []byte) any {
@@ -45,6 +48,7 @@ func keygenSummaryJSON(kg *store.KeyGeneration, parts []*store.KeygenParticipant
 		"id": kg.ID.String(), "status": string(kg.Status), "failureReason": kg.FailureReason,
 		"threshold": kg.Threshold, "parties": kg.Parties, "membershipVersion": kg.MembershipVersion,
 		"dealerParticipantId": kg.DealerMemberID.String(), "fingerprint": hexOrNil(kg.Fingerprint),
+		"mode": string(modeOf(kg)),
 		"keysRegistered": registered, "provisioned": provisioned,
 		"createdAt": ts(kg.CreatedAt), "expiresAt": ts(kg.ExpiresAt),
 	}
@@ -72,6 +76,9 @@ func keygenJSON(v *KeygenView) map[string]any {
 		})
 	}
 	out["participants"] = parts
+	if v.Dkg != nil {
+		out["dkg"] = v.Dkg
+	}
 	if v.Me != nil {
 		out["me"] = map[string]any{"participantId": v.Me.MemberID.String(), "partyIndex": v.Me.PartyIndex}
 	} else {
@@ -104,12 +111,30 @@ func (h *Handlers) keygenIDs(w http.ResponseWriter, r *http.Request) (wid, kid u
 	return walletID, keygenID, true
 }
 
+func modeOf(kg *store.KeyGeneration) store.KeygenMode {
+	if kg.Mode == "" {
+		return store.KeygenModeDealer
+	}
+	return kg.Mode
+}
+
 func (h *Handlers) startKeygen(w http.ResponseWriter, r *http.Request) {
 	id, ok := pathID(w, r, "walletId")
 	if !ok {
 		return
 	}
-	v, err := h.svc.StartKeyGeneration(r.Context(), auth.FromContext(r.Context()), id)
+	// Optional body {"mode": "dealer" | "dkg"}; no body means dealer.
+	var req struct {
+		Mode string `json:"mode"`
+	}
+	if r.ContentLength != 0 && !decode(w, r, &req) {
+		return
+	}
+	mode := store.KeygenModeDealer
+	if req.Mode != "" {
+		mode = store.KeygenMode(req.Mode)
+	}
+	v, err := h.svc.StartKeyGenerationMode(r.Context(), auth.FromContext(r.Context()), id, mode)
 	if err != nil {
 		writeErr(w, r, err)
 		return
@@ -251,4 +276,55 @@ func (h *Handlers) failKeygen(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	httpx.WriteJSON(w, http.StatusOK, keygenJSON(v))
+}
+
+func dkgMessageJSON(m *store.DkgMessage) map[string]any {
+	return map[string]any{"kind": m.Kind, "from": m.From, "to": m.To, "setIndex": m.SetIndex, "payload": b64.EncodeToString(m.Payload)}
+}
+
+func (h *Handlers) submitDkg(w http.ResponseWriter, r *http.Request) {
+	wid, kid, ok := h.keygenIDs(w, r)
+	if !ok {
+		return
+	}
+	var req struct {
+		Kind      string `json:"kind"`
+		To        int    `json:"to"`
+		SetIndex  int    `json:"setIndex"`
+		Payload   string `json:"payload"`
+		Signature string `json:"signature"`
+	}
+	if !decode(w, r, &req) {
+		return
+	}
+	payload, err := b64.DecodeString(req.Payload)
+	if err != nil {
+		httpx.BadRequest(w, r, "INVALID_BODY", "payload must be base64url")
+		return
+	}
+	v, err := h.svc.SubmitDkg(r.Context(), auth.FromContext(r.Context()), wid, kid, DkgSubmission{
+		Kind: req.Kind, To: req.To, SetIndex: req.SetIndex, Payload: payload, Signature: req.Signature,
+	})
+	if err != nil {
+		writeErr(w, r, err)
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, keygenJSON(v))
+}
+
+func (h *Handlers) dkgMessages(w http.ResponseWriter, r *http.Request) {
+	wid, kid, ok := h.keygenIDs(w, r)
+	if !ok {
+		return
+	}
+	ms, err := h.svc.DkgMessages(r.Context(), auth.FromContext(r.Context()), wid, kid, chi.URLParam(r, "kind"))
+	if err != nil {
+		writeErr(w, r, err)
+		return
+	}
+	out := make([]map[string]any, len(ms))
+	for i, m := range ms {
+		out[i] = dkgMessageJSON(m)
+	}
+	httpx.WriteJSON(w, http.StatusOK, map[string]any{"messages": out})
 }
