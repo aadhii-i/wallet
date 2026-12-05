@@ -25,12 +25,13 @@
  */
 import { sha3_256 } from '@noble/hashes/sha3.js';
 import { concatBytes } from '@noble/hashes/utils.js';
-import { K, L, SEED_BYTES, SIGMA_T } from './params';
+import { K, L, N, SEED_BYTES, SIGMA_T } from './params';
 import { addVecQ, matVec, type PolyVec } from './poly';
 import { expandA } from './raccoon';
 import { Xof, gaussianVec, randomBytes, u32be } from './sample';
 import { assertThreshold, evalVecPoly, type KeyShare, type MasterPublic } from './keys';
 import { encodeQVec } from './signing';
+import { decodeQVec } from './encoding';
 
 const te = new TextEncoder();
 
@@ -215,4 +216,32 @@ export function simulateDkg(threshold: number, parties: number): KeyShare[] {
       contribs.map((c, i) => ({ from: i + 1, share: c.outgoing[k]!.share, seed: c.outgoing[k]!.seed })),
     ),
   );
+}
+
+// ---------------------------------------------------------------------------
+// Wire formats
+// ---------------------------------------------------------------------------
+
+/** Bytes of a public piece t_i (k polynomials × n coefficients × 7 bytes). */
+export const DKG_T_BYTES = K * N * 7;
+/** Bytes of a private message share_{i→j} ‖ seed_{i,j} (sealed in an envelope). */
+export const DKG_PRIVATE_BYTES = L * N * 7 + SEED_BYTES;
+
+export function encodeDkgT(t: PolyVec): Uint8Array {
+  return encodeQVec(t);
+}
+
+export function decodeDkgT(bytes: Uint8Array): PolyVec {
+  return decodeQVec(bytes, K, 'public piece');
+}
+
+/** SECRET output: only ever pass it to an AEAD. */
+export function encodeDkgPrivate(m: { share: PolyVec; seed: Uint8Array }): Uint8Array {
+  return concatBytes(encodeQVec(m.share), m.seed);
+}
+
+export function decodeDkgPrivate(bytes: Uint8Array): { share: PolyVec; seed: Uint8Array } {
+  if (bytes.length !== DKG_PRIVATE_BYTES) throw new DkgError('private message has the wrong length');
+  const split = DKG_PRIVATE_BYTES - SEED_BYTES;
+  return { share: decodeQVec(bytes.subarray(0, split), L, 'share'), seed: bytes.slice(split) };
 }

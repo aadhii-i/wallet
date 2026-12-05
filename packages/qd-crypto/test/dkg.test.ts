@@ -16,6 +16,12 @@ import {
   dkgJointSeeds,
   dkgSigma,
   dkgStart,
+  decodeDkgPrivate,
+  decodeDkgT,
+  encodeDkgPrivate,
+  encodeDkgT,
+  DKG_PRIVATE_BYTES,
+  DKG_T_BYTES,
   masterKeyFingerprint,
   signLocally,
   signatureSqNorm,
@@ -191,5 +197,21 @@ describe('ADR 0027 DKG (Phase 0)', () => {
     }
     expect(detected).toBe(true);
     note('wrong r reveal, wrong t reveal and a forged share are all detected (the forged share by trial signing)');
+  });
+
+  it('wire formats round-trip and reject wrong lengths', () => {
+    const starts = [1, 2].map((i) => dkgStart(i, 2, 2));
+    const { seedA } = dkgJointSeeds(starts.map((s) => s.commitment), starts.map((s) => s.state.r));
+    const c = dkgContribute(starts[0]!.state, seedA);
+    const tb = encodeDkgT(c.t);
+    expect(tb).toHaveLength(DKG_T_BYTES);
+    expect(decodeDkgT(tb)).toEqual(c.t);
+    const pb = encodeDkgPrivate(c.outgoing[1]!);
+    expect(pb).toHaveLength(DKG_PRIVATE_BYTES);
+    const back = decodeDkgPrivate(pb);
+    expect(back.share).toEqual(c.outgoing[1]!.share);
+    expect(back.seed).toEqual(c.outgoing[1]!.seed);
+    expect(() => decodeDkgT(tb.subarray(1))).toThrow();
+    expect(() => decodeDkgPrivate(pb.subarray(1))).toThrow();
   });
 });
