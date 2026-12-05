@@ -50,13 +50,47 @@ const (
 	KeygenFailVerification      = "share_verification_failed"
 )
 
+// KeygenMode: trusted dealer (ADR 0018) or distributed key generation (ADR 0027).
+type KeygenMode string
+
+const (
+	KeygenModeDealer KeygenMode = "dealer"
+	KeygenModeDKG    KeygenMode = "dkg"
+)
+
+// DKG message kinds (ADR 0027). From/To are party indices; To = 0 is public.
+// SetIndex is the trial-signing set for trial1..3, else 0.
+const (
+	DkgCommitR  = "commit_r"
+	DkgRevealR  = "reveal_r"
+	DkgCommitT  = "commit_t"
+	DkgRevealT  = "reveal_t"
+	DkgEnvelope = "envelope"
+	DkgCombined = "combined"
+	DkgTrial1   = "trial1"
+	DkgTrial2   = "trial2"
+	DkgTrial3   = "trial3"
+)
+
+type DkgMessage struct {
+	KeygenID  uuid.UUID
+	Kind      string
+	From      int
+	To        int
+	SetIndex  int
+	Payload   []byte
+	Signature []byte
+	CreatedAt time.Time
+}
+
 type KeyGeneration struct {
 	ID                uuid.UUID
 	WalletID          uuid.UUID
 	MembershipVersion int64 // must equal the wallet's for the whole ceremony
 	Threshold         int
 	Parties           int
-	DealerMemberID    uuid.UUID
+	DealerMemberID    uuid.UUID // dealer, or (mode dkg) the owner who started it
+	Mode              KeygenMode
 	Status            KeygenStatus
 	FailureReason     string
 	Fingerprint       []byte // SHA3-256 master-key fingerprint, set when envelopes are committed
@@ -106,6 +140,16 @@ type SharedKeygens interface {
 	// wipes their envelope, and when every participant has acknowledged,
 	// completes the ceremony and activates the wallet key — atomically.
 	AckProvisioning(ctx context.Context, keygenID, memberID uuid.UUID, fingerprint, sig []byte, now time.Time) (*KeyGeneration, error)
+	// PutDkgMessage stores one DKG message while a dkg-mode ceremony is in
+	// status dealing; ErrConflict if that message already exists.
+	PutDkgMessage(ctx context.Context, m *DkgMessage, now time.Time) error
+	// ListDkgMessages returns the ceremony's messages of one kind; to < 0
+	// means any recipient. Ordered by set, sender, recipient.
+	ListDkgMessages(ctx context.Context, keygenID uuid.UUID, kind string, to int) ([]*DkgMessage, error)
+	// CompleteDkg ends the DKG rounds: it needs status dealing, sets the
+	// fingerprint and each participant's envelope hash (by member), deletes
+	// the DKG envelopes and moves to awaiting_provisioning.
+	CompleteDkg(ctx context.Context, keygenID uuid.UUID, fingerprint []byte, envelopeHashes map[uuid.UUID][]byte, now time.Time) (*KeyGeneration, error)
 	// FailKeyGeneration ends an open ceremony and wipes every envelope.
 	FailKeyGeneration(ctx context.Context, keygenID uuid.UUID, reason string, now time.Time) (*KeyGeneration, error)
 }

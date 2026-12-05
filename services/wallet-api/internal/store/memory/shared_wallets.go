@@ -26,6 +26,7 @@ type sharedStore struct {
 	jobs        map[uuid.UUID]*store.SigningJob // by proposal
 	keygens     map[uuid.UUID]*store.KeyGeneration
 	keygenParts map[uuid.UUID][]*store.KeygenParticipant // by keygen, ordered by party index
+	dkgMessages map[uuid.UUID][]*store.DkgMessage        // ADR 0027, by keygen
 	accountKeys map[[2]uuid.UUID]*store.AccountKey       // by (account, keygen)
 	sessions    map[uuid.UUID]*store.SigningSession
 	sessionMsgs map[uuid.UUID][]*store.SigningMessage
@@ -49,6 +50,7 @@ func newSharedStore() *sharedStore {
 		jobs:         map[uuid.UUID]*store.SigningJob{},
 		keygens:      map[uuid.UUID]*store.KeyGeneration{},
 		keygenParts:  map[uuid.UUID][]*store.KeygenParticipant{},
+		dkgMessages:  map[uuid.UUID][]*store.DkgMessage{},
 		accountKeys:  map[[2]uuid.UUID]*store.AccountKey{},
 		sessions:     map[uuid.UUID]*store.SigningSession{},
 		sessionMsgs:  map[uuid.UUID][]*store.SigningMessage{},
