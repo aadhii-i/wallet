@@ -49,6 +49,8 @@ export interface KeyGeneration extends KeyGenerationSummary {
 
 export interface SharedWalletKey {
   status: KeyInitStatus;
+  /** ADR 0027: this server allows distributed key generation (mode "dkg"). */
+  dkgAvailable?: boolean;
   generation?: KeyGenerationSummary;
   keyGenerationId?: string;
   fingerprint?: string;

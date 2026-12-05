@@ -11,6 +11,7 @@ import {
   KeygenRefusedError,
   VoteRefusedError,
   checkKeygenAgainstWallet,
+  dkgStep,
   fromB64url,
   keygenSafetyNumber,
   type CreateProposalInput,
@@ -22,6 +23,7 @@ import {
 } from '@qd/rpc';
 import { getApi } from '@/lib/api';
 import { backupEscrows } from '@/lib/recovery';
+import { vaultDkgOps } from '@/lib/dkg-ops';
 import { VaultClientError, vault } from '@/lib/vault-client';
 import { parseShareBackup, type ShareBackupKey } from '@qd/wallet-core';
 import { backupFileName, downloadText } from './share-backup-file';
@@ -1561,6 +1563,18 @@ function ShareBackupRestore({
 
 const short = (hex: string) => `${hex.slice(0, 8)}…${hex.slice(-8)}`;
 
+/** ADR 0027: what the ceremony is doing, in words. */
+const DKG_PHASE: Record<string, string> = {
+  keys: 'devices getting ready',
+  commit_r: 'committing to shared randomness',
+  reveal_r: 'revealing shared randomness',
+  contribute: 'each device adds its piece',
+  reveal_t: 'publishing public pieces',
+  combine: 'combining the key',
+  trial: 'trial signature',
+  done: 'storing shares',
+};
+
 function KeySetup({ wallet }: { wallet: SharedWallet }) {
   const qc = useQueryClient();
   const status = wallet.key.status;
@@ -1587,6 +1601,11 @@ function KeySetup({ wallet }: { wallet: SharedWallet }) {
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [password, setPassword] = useState('');
+  // ADR 0027: how the key is made, and whether this device is taking part in a DKG ceremony.
+  // Dealer by default while the DKG protocol awaits external review: DKG is opt-in.
+  const [mode, setMode] = useState<'dkg' | 'dealer'>('dealer');
+  const [joined, setJoined] = useState(false);
+  const [dkgNote, setDkgNote] = useState<string | null>(null);
 
   const isOwner = wallet.me.role === 'owner';
   const iAmDealer = !!kg && kg.dealerParticipantId === wallet.me.id;
@@ -1619,7 +1638,62 @@ function KeySetup({ wallet }: { wallet: SharedWallet }) {
     return { api, current };
   };
 
-  const start = () => run('start', async () => (await getApi()).startKeyGeneration(wallet.id));
+  const start = () =>
+    run('start', async () => {
+      await (await getApi()).startKeyGeneration(wallet.id, wallet.key.dkgAvailable ? mode : 'dealer');
+      if (mode === 'dkg') setJoined(true);
+    });
+  const isDkg = kg?.mode === 'dkg';
+
+  // DKG: once this member chose to take part, advance one step at a time while the page is open.
+  useEffect(() => {
+    if (!isDkg || !open || !joined || storeLocked) return;
+    let stopped = false;
+    let running = false;
+    const tick = async () => {
+      if (running || stopped) return;
+      running = true;
+      try {
+        const api = await getApi();
+        const [w, current] = await Promise.all([api.sharedWallet(wallet.id), api.currentKeyGeneration(wallet.id)]);
+        checkKeygenAgainstWallet(w, current);
+        const r = await dkgStep(api, vaultDkgOps, wallet.id);
+        if (r.state === 'acted') {
+          setDkgNote(r.action);
+          if (r.action === 'stored share and acknowledged') {
+            try {
+              const { file } = await vault.call('qdAutoShareBackup', { walletId: wallet.id });
+              const name = backupFileName(wallet.name);
+              downloadText(name, file);
+              toast.success('Share backup downloaded', `${name} opens with your wallet password. Keep a copy off this device.`);
+            } catch {
+              toast.error('Backup file not downloaded', 'Use “Back up my share” once the key is initialized.');
+            }
+            void backupEscrows();
+          }
+          await Promise.all([['shared-wallet', wallet.id], ['shared-keygen', wallet.id], ['qd-share', wallet.id]].map((queryKey) => qc.invalidateQueries({ queryKey })));
+          running = false;
+          void tick(); // the next step may already be possible
+          return;
+        }
+        if (r.state === 'failed') setError(`Key creation failed: ${r.reason.replaceAll('_', ' ')}`);
+      } catch (e) {
+        const reason: KeygenFailReason | null =
+          e instanceof VaultClientError && e.code === 'DECRYPTION_FAILED' ? 'decryption_failed' : e instanceof VaultClientError && (e.code === 'DKG_FAILED' || e.code === 'SHARE_MISMATCH') ? 'share_verification_failed' : null;
+        if (reason && kg) await (await getApi()).failKeyGeneration(wallet.id, kg.id, reason).catch(() => undefined);
+        setError(errorMessage(e));
+        stopped = true;
+      } finally {
+        running = false;
+      }
+    };
+    void tick();
+    const id = setInterval(() => void tick(), POLL_MS);
+    return () => {
+      stopped = true;
+      clearInterval(id);
+    };
+  }, [isDkg, open, joined, storeLocked, wallet.id, wallet.name, kg?.id, qc]);
   const cancel = () => run('cancel', async () => kg && (await getApi()).failKeyGeneration(wallet.id, kg.id, 'cancelled'));
   const unlockStore = () =>
     run('unlock', async () => {
@@ -1750,10 +1824,27 @@ function KeySetup({ wallet }: { wallet: SharedWallet }) {
           {isOwner ? (
             <>
               <p className="text-sm text-muted">Keep every participant online for setup. Each device receives its own encrypted signing share. Keep an exported share backup as well as your recovery phrase.</p>
-              <details className="mt-3 text-sm text-muted"><summary className="cursor-pointer font-medium">How the signing key is created</summary>
+              {wallet.key.dkgAvailable && (
+                <fieldset className="mt-3 space-y-1.5 text-sm">
+                  <legend className="mb-1 font-medium">How the signing key is created</legend>
+                  <label className="flex items-start gap-2">
+                    <input type="radio" name={`mode-${wallet.id}`} checked={mode === 'dkg'} onChange={() => setMode('dkg')} className="mt-1" />
+                    <span>
+                      <strong>Each member creates part of the key</strong>. No device, yours included, ever holds the whole key.
+                      <span className="block text-xs text-subtle">Testnet only: this protocol is waiting for an external cryptographer review.</span>
+                    </span>
+                  </label>
+                  <label className="flex items-start gap-2">
+                    <input type="radio" name={`mode-${wallet.id}`} checked={mode === 'dealer'} onChange={() => setMode('dealer')} className="mt-1" />
+                    <span>Your device creates the key and sends each member their share (trusted dealer).</span>
+                  </label>
+                </fieldset>
+              )}
+              <details className="mt-3 text-sm text-muted"><summary className="cursor-pointer font-medium">What happens during setup</summary>
               <p className="text-[13px] text-muted">
-                Generates a {wallet.policy.requiredApprovals}-of-{wallet.policy.activeParticipants} key. Your device acts as the trusted dealer: it briefly holds the master secret, sends each
-                participant only their own encrypted share, then discards it. Every participant must be online to finish.
+                {mode === 'dkg' && wallet.key.dkgAvailable
+                  ? `Generates a ${wallet.policy.requiredApprovals}-of-${wallet.policy.activeParticipants} key. Every member's device adds a random piece; the pieces are combined so that each device holds only its own share. A trial signature checks the result before the key is activated. Every participant must keep this page open until setup finishes.`
+                  : `Generates a ${wallet.policy.requiredApprovals}-of-${wallet.policy.activeParticipants} key. Your device acts as the trusted dealer: it briefly holds the master secret, sends each participant only their own encrypted share, then discards it. Every participant must be online to finish.`}
               </p>
               </details>
               <Button className="mt-3" size="sm" loading={busy === 'start'} disabled={busy !== null} onClick={() => void start()}>
@@ -1769,8 +1860,27 @@ function KeySetup({ wallet }: { wallet: SharedWallet }) {
       {open && kg && (
         <div className="mt-2 text-sm">
           <p className="text-[13px] text-muted">
-            {kg.threshold}-of-{kg.parties} · membership v{kg.membershipVersion} · dealer: {nameOf(kg.dealerParticipantId)} · expires {fmtDateTime(kg.expiresAt)}
+            {kg.threshold}-of-{kg.parties} · membership v{kg.membershipVersion} ·{' '}
+            {isDkg ? 'each member creates part of the key' : `dealer: ${nameOf(kg.dealerParticipantId)}`} · expires {fmtDateTime(kg.expiresAt)}
           </p>
+          {isDkg && (
+            <div className="mt-2 text-[13px]">
+              <p>
+                Step: <strong>{DKG_PHASE[kg.dkg?.phase ?? 'keys'] ?? kg.dkg?.phase}</strong>
+                {dkgNote && <span className="text-subtle"> · this device: {dkgNote}</span>}
+              </p>
+              {mine && passwordGate}
+              {mine && !joined && !storeLocked && (
+                <>
+                  <Button className="mt-2" size="sm" disabled={busy !== null} onClick={() => setJoined(true)}>
+                    Take part in creating the key
+                  </Button>
+                  <p className="mt-1 text-xs text-subtle">Keep this page open until setup finishes; your device adds its piece automatically.</p>
+                </>
+              )}
+              {joined && !storeLocked && <p className="mt-1 text-xs text-subtle">This device is taking part. Keep this page open.</p>}
+            </div>
+          )}
           <ul aria-label="Key generation progress" className="mt-2 space-y-0.5 text-xs">
             {kg.participants.map((p) => (
               <li key={p.participantId}>
@@ -1786,7 +1896,7 @@ function KeySetup({ wallet }: { wallet: SharedWallet }) {
             </p>
           )}
 
-          {kg.status === 'collecting_keys' && mine && !mine.keyRegistered && (
+          {!isDkg && kg.status === 'collecting_keys' && mine && !mine.keyRegistered && (
             <>
               {passwordGate}
               {!storeLocked && (
@@ -1798,7 +1908,7 @@ function KeySetup({ wallet }: { wallet: SharedWallet }) {
           )}
           {kg.status === 'collecting_keys' && mine?.keyRegistered && <p className="mt-2 text-[13px] text-muted">Waiting for {kg.parties - kg.keysRegistered} more participant(s) to prepare their device.</p>}
 
-          {kg.status === 'dealing' &&
+          {!isDkg && kg.status === 'dealing' &&
             (iAmDealer ? (
               <Button className="mt-3" size="sm" loading={busy === 'deal'} disabled={busy !== null} onClick={() => void deal()}>
                 Generate and distribute shares
@@ -1807,7 +1917,7 @@ function KeySetup({ wallet }: { wallet: SharedWallet }) {
               <p className="mt-2 text-[13px] text-muted">Waiting for the dealer to generate and distribute shares.</p>
             ))}
 
-          {kg.status === 'awaiting_provisioning' && mine && !mine.provisioned && (
+          {!isDkg && kg.status === 'awaiting_provisioning' && mine && !mine.provisioned && (
             <>
               {passwordGate}
               {!storeLocked && (

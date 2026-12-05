@@ -48,7 +48,7 @@ func keygenSummaryJSON(kg *store.KeyGeneration, parts []*store.KeygenParticipant
 		"id": kg.ID.String(), "status": string(kg.Status), "failureReason": kg.FailureReason,
 		"threshold": kg.Threshold, "parties": kg.Parties, "membershipVersion": kg.MembershipVersion,
 		"dealerParticipantId": kg.DealerMemberID.String(), "fingerprint": hexOrNil(kg.Fingerprint),
-		"mode": string(modeOf(kg)),
+		"mode":           string(modeOf(kg)),
 		"keysRegistered": registered, "provisioned": provisioned,
 		"createdAt": ts(kg.CreatedAt), "expiresAt": ts(kg.ExpiresAt),
 	}
@@ -88,7 +88,7 @@ func keygenJSON(v *KeygenView) map[string]any {
 }
 
 func keyJSON(v *View) map[string]any {
-	out := map[string]any{"status": KeyInitStatus(v.Wallet, v.KeyGen)}
+	out := map[string]any{"status": KeyInitStatus(v.Wallet, v.KeyGen), "dkgAvailable": v.DKGAvailable}
 	if v.KeyGen != nil {
 		out["generation"] = keygenSummaryJSON(v.KeyGen, v.KeyGenParts)
 	}

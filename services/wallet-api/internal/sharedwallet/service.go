@@ -131,6 +131,8 @@ type View struct {
 	// KeyGen is the newest key-generation ceremony, if any.
 	KeyGen      *store.KeyGeneration
 	KeyGenParts []*store.KeygenParticipant
+	// DKGAvailable: this server allows distributed key generation (ADR 0027).
+	DKGAvailable bool
 	// AccountKeys are the registered pk_j (and QdAccount addresses) under the active key.
 	AccountKeys map[uuid.UUID]*store.AccountKey
 	// RelinkedAt: when each participant's seat last moved to a new device (ADR 0025).
@@ -217,7 +219,7 @@ func (s *Service) GetWallet(ctx context.Context, p *auth.Principal, walletID uui
 	if err != nil {
 		return nil, err
 	}
-	v := &View{Wallet: w, Me: me, Members: members, Active: active, Required: required, Accounts: accounts}
+	v := &View{Wallet: w, Me: me, Members: members, Active: active, Required: required, Accounts: accounts, DKGAvailable: s.enableDKG}
 	v.AccountKeys = s.accountKeys(ctx, w, accounts)
 	v.RelinkedAt = s.relinkedAt(ctx, members)
 	if v.KeyGen, v.KeyGenParts, err = s.latestKeygen(ctx, walletID); err != nil {

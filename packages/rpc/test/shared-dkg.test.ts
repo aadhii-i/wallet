@@ -2,7 +2,9 @@
 // services/wallet-api/internal/sharedwallet/dkg_test.go (and were checked
 // independently with Python hashlib), so client/server drift breaks a test.
 import { describe, expect, it } from 'vitest';
-import { commitR, commitT, type PolyVec } from '@qd/qd-crypto';
+import { commitR, commitT } from '@qd/qd-crypto';
+
+type PolyVec = Parameters<typeof commitT>[1];
 import { coveringActiveSets, dkgTrialMessage, dkgTrialSid } from '@qd/wallet-core';
 import { dkgCombinedMessage, dkgIncomingDigestHex, joinDkgEnvelope, splitDkgEnvelope, toB64url, type KeyGeneration } from '../src';
 

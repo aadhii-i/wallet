@@ -10,6 +10,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- **Distributed key generation for shared wallets** (testnet, opt-in) — every
+  member's device contributes a piece of the Threshold Raccoon key; no device
+  ever holds the whole key. Server flag `ENABLE_DKG`, migration 00020.
+  See [`docs/changes/2026-12-05-dkg.md`](changes/2026-12-05-dkg.md)
+  and [`docs/adr/0027-distributed-key-generation-for-threshold-raccoon.md`](adr/0027-distributed-key-generation-for-threshold-raccoon.md).
+
 - **Bitcoin support** — `btc-mainnet` and `btc-testnet4` networks, BIP-84
   P2WPKH by default and BIP-86 P2TR opt-in, UTXO/PSBT sending, and a
   wallet-api Bitcoin Core RPC surface.

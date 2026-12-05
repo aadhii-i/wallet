@@ -2,7 +2,7 @@
 
 **Date:** 5 December 2026
 
-**Status:** Proposed. Phase 0 (cryptographic prototype and statistical checks) complete; awaiting project-owner review. **Needs external cryptographer review before any use beyond testnet.**
+**Status:** Accepted for testnet. Implemented behind `ENABLE_DKG` (off by default; refused in production unless `DKG_ALLOW_UNREVIEWED=true`) and opt-in in the UI. **Needs external cryptographer review before any use beyond testnet.**
 
 ## Problem
 
@@ -46,7 +46,7 @@ indices are `1..n`; values are combined in canonical index order.
 | R2 | `r_i`; everyone checks it against `cR_i`, then `seedA = SHA3-256("QD-dkg-seedA" ‖ u32(n) ‖ r_1 ‖ … ‖ r_n)` and `chaincode = SHA3-256("QD-dkg-chaincode" ‖ u32(n) ‖ r_1 ‖ … ‖ r_n)` | yes |
 | R3 | `cT_i = SHA3-256("QD-dkg-commit-t" ‖ u32(i) ‖ enc(t_i))` with `t_i = A·msk_i + e_i`; and to each party j an HPKE envelope with `share_{i→j} = P_i(j)` (Shamir polynomial `P_i(0) = msk_i`, uniform higher coefficients from `XOF("QD-dkg-shamir", seed_i, i, m)`) and the pairwise seed `seed_{i,j}` | commitment public; envelopes sealed |
 | R4 | `t_i`; everyone checks it against `cT_i`, then `share_j = Σ_i share_{i→j}`, `tFull = Σ_i t_i`, `seedsIn[j][i] = seed_{i,j}`; each party signs an ack over `(keygenId, membershipVersion, fingerprint)` | yes |
-| R5 | Trial signing of a fixed, domain-separated message by a T-subset, verified with the ordinary verifier | yes |
+| R5 | Trial signing by every covering T-subset (so each party's share is used) of `SHA3-256("QD-dkg-trial-msg|" ‖ keygenId ‖ "|" ‖ fingerprint)` with sid `SHA3-256("QD-dkg-trial-sid|" ‖ keygenId ‖ "|" ‖ set)` and the reserved derivation index `0xFFFFFFFF`; the **server** combines and verifies each signature with the ordinary combiner and verifier | yes |
 
 Any mismatch, missing message or timeout fails the ceremony; nothing becomes
 active.
@@ -93,7 +93,41 @@ tests pass.
 | (e) wrong `r` reveal, wrong `t` reveal, forged share | all detected (the forged share by trial signing) |
 
 The verifier contract is unaffected by construction (same public-key format,
-same bounds). A Foundry test with a DKG-generated vector is part of Phase 1.
+same bounds), and the on-chain test confirms it (`packages/qd-account/test/onchain.test.ts`).
+
+## Implementation (Phases 1–3, 5 December 2026)
+
+| Layer | Where | What |
+|---|---|---|
+| Crypto | `packages/qd-crypto/src/dkg.ts` | rounds, wire formats (`t_i`: K·N·7 bytes; private message: share ‖ seed) |
+| Device | `packages/wallet-core/src/qd-shares/dkg.ts` | per-round party state, sealed in `QdShareStore` (`dkgStates`, re-encrypted on password change); `msk_i` is never stored; envelopes `QDWallet-DkgEnvelope|v1|wallet|keygen|from|to|T|N|membershipVersion` |
+| Worker | `apps/web/src/lib/key-worker.ts` (`qdDkg*`) | the trial sid, message and derivation index are derived in the worker; it signs only for the key it combined itself, and burns each sid |
+| Server | `services/wallet-api/internal/sharedwallet/dkg.go`, migration 00020 | ceremony `mode`, table `shared_dkg_messages`; phase order, sizes, reveal-against-commitment checks, device-signed `combined` result over the digest of the envelopes that party received, trial verification; envelopes deleted at the end |
+| Client | `packages/rpc/src/shared-dkg.ts` | `dkgStep`: one idempotent action per call |
+| UI | `apps/web/src/features/shared/shared-wallets.tsx` | owner opts in ("Each member creates part of the key"); members press "Take part"; the page advances on its own |
+
+After the trial signatures verify, the ceremony enters the existing
+`awaiting_provisioning` step: each party stores its share and signs the usual
+acknowledgement, whose envelope hash is the digest it already signed. The last
+acknowledgement activates the key, exactly as for a dealt key.
+
+Each party checks that the server returned its own `r_i` and `t_i` unchanged,
+so the server cannot silently substitute a party's contribution; it can still
+withhold messages (denial of service).
+
+**Tests:** Go and TypeScript share fixed vectors for every hash and signed
+message (also checked with Python `hashlib`); a DKG key's signatures verify in
+Go and in `QdRaccoonVerifier` on Anvil; the store contract runs on memory and
+Postgres; HTTP integration with real cryptography covers 2-of-3 and 3-of-5,
+an offline member, a corrupted envelope, a wrong trial response (server fails
+the ceremony) and a reveal that does not match its commitment; Playwright runs
+a 2-of-3 ceremony in three browsers.
+
+**Limits:** every member must keep the page open until the ceremony finishes;
+a reload during the trial loses the in-memory trial state and the ceremony
+must be restarted (no secret is reused: each trial sid is burned). Re-keying
+an existing dealer-made wallet uses the same flow once its membership changes
+(rekey); there is no in-place conversion of an active key.
 
 ## Rejected alternatives
 
@@ -103,16 +137,6 @@ same bounds). A Foundry test with a DKG-generated vector is part of Phase 1.
   much heavier. Future work.
 - **Each party picks part of `seedA` directly:** a later party could choose
   its part after seeing the others'. Commit-and-reveal prevents this.
-
-## Plan after approval
-
-1. **Phase 1:** Go cross-language vectors (`internal/qdraccoon`), a Foundry
-   test that a DKG key's signature verifies in `QdRaccoonVerifier`, and the
-   wallet-core ceremony (envelope payload v2).
-2. **Phase 2:** server state machine (`sharedwallet/keygen.go`), migration
-   00020, vault-worker operations, UI ("Each member creates part of the key").
-3. **Phase 3:** `ENABLE_DKG` (default off in production), re-key of existing
-   wallets, Playwright tests for 2-of-3 and 3-of-5, docs.
 
 ## Open items before mainnet
 

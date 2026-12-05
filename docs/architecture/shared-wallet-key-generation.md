@@ -8,6 +8,8 @@
   - wallet key initialization.
 - **Next step:** networked signing and on-chain execution — see [shared-wallet-signing-and-execution.md](shared-wallet-signing-and-execution.md).
 
+**Distributed key generation (no dealer):** implemented for testnet behind `ENABLE_DKG`, opt-in when starting setup. See section 7 and [ADR 0027](../adr/0027-distributed-key-generation-for-threshold-raccoon.md).
+
 **Decision record:** [ADR 0018](../adr/0018-shared-wallet-trusted-dealer-keygen-and-hpke-share-delivery.md). The approval layer is described in [shared-wallet-authorization.md](shared-wallet-authorization.md).
 
 ## 1. Trust model (read first)
@@ -114,3 +116,27 @@ This continues step 7 of [shared-wallet-authorization.md §7](shared-wallet-auth
 Automated checks:
 - `make e2e-shared` drives exactly this flow in five browser contexts.
 - `shared-keygen.integration.test.ts` (in `packages/rpc`) runs it over HTTP with real cryptography and signs the approved digest in-process with the delivered shares.
+
+## 7. Distributed key generation (ADR 0027)
+
+Started with mode `dkg` (the owner picks "Each member creates part of the
+key"). The server must run with `ENABLE_DKG=true`; in production it also needs
+`DKG_ALLOW_UNREVIEWED=true`, which is for testnet deployments only.
+
+| Party | Sees | Can |
+|---|---|---|
+| Each participant device | its own random piece (only inside one worker call), its own share, public commitments and reveals | Abort the ceremony (denial of service). A bad share it sends is caught by the trial signature |
+| Backend | commitments, reveals, public pieces `t_i`, sealed envelopes (deleted at the end), fingerprints, trial-signing messages | Delay or block. It checks every reveal against its commitment and verifies every trial signature before the key can be acknowledged |
+
+Flow, while the ceremony is `dealing`: commit to and reveal joint randomness;
+each device adds its piece, sending one sealed envelope per member and a
+commitment to its public piece; reveal public pieces; each device combines and
+publishes the fingerprint, signed with its device key; trial signatures by
+T-subsets covering every member; the server verifies them. Then the usual
+`awaiting_provisioning` → acknowledgement → `complete`.
+
+Every member keeps the page open until it finishes. The page advances by
+itself (`dkgStep`, one idempotent action per poll). If a device reloads
+during the trial signatures, the ceremony stalls; the owner cancels and
+starts again.
+
