@@ -65,3 +65,11 @@ export const SIGMA_SESSION = Math.sqrt(SIGMA_T ** 2 + DERIVE_BOUND ** 2 / 3);
 export const NORM_BOUND =
   Math.exp(0.25) * (OMEGA * SIGMA_SESSION + SIGMA_W_TOTAL) * Math.sqrt(N * (K + L)) +
   (OMEGA * 2 ** NU_T + 2 ** (NU_W + 1)) * Math.sqrt(N * K);
+
+/**
+ * Exact acceptance threshold already used by the Go and Solidity verifiers.
+ * Keep the integer pinned: squaring and summing Float64 coefficients can round
+ * a value just above this threshold down to it. NORM_BOUND remains a diagnostic
+ * estimate; changing the protocol threshold requires coordinated review.
+ */
+export const NORM_BOUND_SQ = 392795713433239459143880802304n;

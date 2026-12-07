@@ -5,7 +5,7 @@ import {
   L,
   MSG_BYTES,
   N,
-  NORM_BOUND,
+  NORM_BOUND_SQ,
   NU_T,
   NU_W,
   OMEGA,
@@ -27,6 +27,7 @@ import {
   type PolyVec,
 } from './poly';
 import { Xof, u32be } from './sample';
+import { centered } from './field';
 
 /**
  * Raccoon verification key as published for an account: the matrix seed and
@@ -180,7 +181,7 @@ function wellFormed(pk: PublicKey, sig: Signature): boolean {
   );
 }
 
-/** ‖(z, 2^νw·h)‖₂², with each coefficient centred mod q. */
+/** Approximate ‖(z, 2^νw·h)‖₂² for diagnostics, never for acceptance decisions. */
 export function signatureSqNorm(sig: Signature): number {
   let s = 0;
   for (const p of sig.z) s += sqNorm(p);
@@ -188,9 +189,29 @@ export function signatureSqNorm(sig: Signature): number {
   return s;
 }
 
+/**
+ * Exact norm predicate, matching Go and Solidity. Called after wellFormed has
+ * established canonical integer coefficients; each is below 2^49, so converting
+ * it to BigInt loses no information. BigInt is used only for public signature
+ * verification, not for secret signing arithmetic.
+ */
+export function signatureNormWithinBound(sig: Signature): boolean {
+  let sum = 0n;
+  for (const v of [sig.z, sig.h.map((p) => liftPoly(p, NU_W))]) {
+    for (const p of v) {
+      for (const value of p) {
+        const c = BigInt(centered(value));
+        sum += c * c;
+        if (sum > NORM_BOUND_SQ) return false;
+      }
+    }
+  }
+  return true;
+}
+
 export function verify(pk: PublicKey, msg: Uint8Array, sig: Signature): boolean {
   if (msg.length !== MSG_BYTES || !wellFormed(pk, sig)) return false;
-  if (signatureSqNorm(sig) > NORM_BOUND * NORM_BOUND) return false;
+  if (!signatureNormWithinBound(sig)) return false;
   const y = commitmentFromResponse(pk, sig.c, sig.z);
   const w = y.map((yi, i) => {
     const out = new Float64Array(N);

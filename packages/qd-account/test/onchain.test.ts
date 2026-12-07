@@ -9,7 +9,7 @@ import {
   K,
   L,
   N,
-  NORM_BOUND,
+  NORM_BOUND_SQ,
   QdParty,
   dealerKeyGen,
   encodePublicKey,
@@ -127,7 +127,7 @@ describe.skipIf(!HAVE_ANVIL)('QdRaccoonVerifier and QdAccount on Anvil', () => {
   it('deploys to the deterministic addresses and agrees on constants', async () => {
     expect(await a.publicClient.readContract({ address: factoryAddress(), abi: QdAccountFactory.abi, functionName: 'verifier' })).toBe(verifierAddress());
     const bound = await a.publicClient.readContract({ address: verifierAddress(), abi: QdRaccoonVerifier.abi, functionName: 'NORM_BOUND_SQ' });
-    expect(bound).toBe(BigInt(NORM_BOUND * NORM_BOUND));
+    expect(bound).toBe(NORM_BOUND_SQ);
     expect(publicKeyHashHex(pk)).toBe(vk);
     expect(await a.publicClient.readContract({ address: verifierAddress(), abi: QdRaccoonVerifier.abi, functionName: 'publicKeyHash', args: [toHex(pk)] })).toBe(vk);
   });
