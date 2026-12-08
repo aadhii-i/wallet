@@ -109,6 +109,8 @@ test(signingScenario + (process.env.QD_RECOVER_SIGNER === '1' ? ' after signer r
 
   for (const page of all) await openSharedTask(page, 'sw-setup');
   // --- 2-of-3 key generation (trusted dealer = ADHIL's browser) ---
+  // This test covers the trusted-dealer flow; distributed key generation is the default (e2e/shared-dkg.spec.ts).
+  await keyCard(adhil).getByLabel(/trusted dealer/).check();
   await keyCard(adhil).getByRole('button', { name: 'Start security setup' }).click();
   for (const page of all) {
     const k = keyCard(page);

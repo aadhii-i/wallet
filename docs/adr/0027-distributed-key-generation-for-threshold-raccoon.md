@@ -2,7 +2,7 @@
 
 **Date:** 5 December 2026
 
-**Status:** Accepted for testnet. Implemented behind `ENABLE_DKG` (off by default; refused in production unless `DKG_ALLOW_UNREVIEWED=true`) and opt-in in the UI. **Needs external cryptographer review before any use beyond testnet.**
+**Status:** Accepted for testnet. Implemented behind `ENABLE_DKG` (off by default; refused in production unless `DKG_ALLOW_UNREVIEWED=true`) and, where enabled, the default setup in the UI (the trusted dealer remains selectable). **Needs external cryptographer review before any use beyond testnet.**
 
 ## Problem
 
@@ -104,7 +104,7 @@ same bounds), and the on-chain test confirms it (`packages/qd-account/test/oncha
 | Worker | `apps/web/src/lib/key-worker.ts` (`qdDkg*`) | the trial sid, message and derivation index are derived in the worker; it signs only for the key it combined itself, and burns each sid |
 | Server | `services/wallet-api/internal/sharedwallet/dkg.go`, migration 00020 | ceremony `mode`, table `shared_dkg_messages`; phase order, sizes, reveal-against-commitment checks, device-signed `combined` result over the digest of the envelopes that party received, trial verification; envelopes deleted at the end |
 | Client | `packages/rpc/src/shared-dkg.ts` | `dkgStep`: one idempotent action per call |
-| UI | `apps/web/src/features/shared/shared-wallets.tsx` | owner opts in ("Each member creates part of the key"); members press "Take part"; the page advances on its own |
+| UI | `apps/web/src/features/shared/shared-wallets.tsx` | "Each member creates part of the key" is preselected when the server allows DKG; members press "Take part"; the page advances on its own |
 
 After the trial signatures verify, the ceremony enters the existing
 `awaiting_provisioning` step: each party stores its share and signs the usual

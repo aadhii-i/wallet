@@ -1602,8 +1602,8 @@ function KeySetup({ wallet }: { wallet: SharedWallet }) {
   const [error, setError] = useState<string | null>(null);
   const [password, setPassword] = useState('');
   // ADR 0027: how the key is made, and whether this device is taking part in a DKG ceremony.
-  // Dealer by default while the DKG protocol awaits external review: DKG is opt-in.
-  const [mode, setMode] = useState<'dkg' | 'dealer'>('dealer');
+  // DKG is the default wherever the server allows it (ADR 0027); the trusted dealer remains as a fallback.
+  const [mode, setMode] = useState<'dkg' | 'dealer'>(wallet.key.dkgAvailable ? 'dkg' : 'dealer');
   const [joined, setJoined] = useState(false);
   const [dkgNote, setDkgNote] = useState<string | null>(null);
 
@@ -1830,13 +1830,13 @@ function KeySetup({ wallet }: { wallet: SharedWallet }) {
                   <label className="flex items-start gap-2">
                     <input type="radio" name={`mode-${wallet.id}`} checked={mode === 'dkg'} onChange={() => setMode('dkg')} className="mt-1" />
                     <span>
-                      <strong>Each member creates part of the key</strong>. No device, yours included, ever holds the whole key.
+                      <strong>Each member creates part of the key</strong> (recommended). No device, yours included, ever holds the whole key.
                       <span className="block text-xs text-subtle">Testnet only: this protocol is waiting for an external cryptographer review.</span>
                     </span>
                   </label>
                   <label className="flex items-start gap-2">
                     <input type="radio" name={`mode-${wallet.id}`} checked={mode === 'dealer'} onChange={() => setMode('dealer')} className="mt-1" />
-                    <span>Your device creates the key and sends each member their share (trusted dealer).</span>
+                    <span>Your device creates the key and sends each member their share (trusted dealer). Use only if a member cannot keep the page open during setup.</span>
                   </label>
                 </fieldset>
               )}

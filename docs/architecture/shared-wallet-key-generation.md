@@ -8,7 +8,7 @@
   - wallet key initialization.
 - **Next step:** networked signing and on-chain execution — see [shared-wallet-signing-and-execution.md](shared-wallet-signing-and-execution.md).
 
-**Distributed key generation (no dealer):** implemented for testnet behind `ENABLE_DKG`, opt-in when starting setup. See section 7 and [ADR 0027](../adr/0027-distributed-key-generation-for-threshold-raccoon.md).
+**Distributed key generation (no dealer):** implemented for testnet behind `ENABLE_DKG`; when the server enables it, it is the default way to set up a shared wallet (the trusted dealer remains as a fallback option). See section 7 and [ADR 0027](../adr/0027-distributed-key-generation-for-threshold-raccoon.md).
 
 **Decision record:** [ADR 0018](../adr/0018-shared-wallet-trusted-dealer-keygen-and-hpke-share-delivery.md). The approval layer is described in [shared-wallet-authorization.md](shared-wallet-authorization.md).
 
