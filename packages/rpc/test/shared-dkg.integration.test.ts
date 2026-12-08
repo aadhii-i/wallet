@@ -20,7 +20,9 @@ import {
   dkgCombined,
   dkgTrialMessage,
   dkgTrialSid,
+  dealShares,
   generateRecipientKeyPair,
+  openShareEnvelope,
   type DkgCeremony,
   type Kv,
 } from '@qd/wallet-core';
@@ -252,4 +254,57 @@ describe.skipIf(!API)('distributed key generation over HTTP (independent users, 
     expect(kg).toMatchObject({ status: 'failed', failureReason: 'share_verification_failed' });
     expect((await devices[0]!.api.sharedWallet(walletId)).key.status).toBe('failed');
   }, 120_000);
+
+  it('replaces an active dealer-made key with a DKG key; the new key signs and each device holds only the new share', async () => {
+    const devices = await Promise.all(Array.from({ length: 3 }, () => newDevice()));
+    const walletId = await walletOf(devices);
+    const owner = devices[0]!;
+
+    // 1. A trusted-dealer key, as made before DKG existed.
+    const dealt = await owner.api.startKeyGeneration(walletId);
+    for (const d of devices) {
+      const kg = await d.api.currentKeyGeneration(walletId);
+      await d.api.registerEncryptionKey(walletId, kg, await d.ops.encryptionKey(
+        { walletId, keygenId: kg.id, threshold: kg.threshold, parties: kg.parties, membershipVersion: kg.membershipVersion }, kg.me!.participantId));
+    }
+    const kg = await owner.api.currentKeyGeneration(walletId);
+    const out = await dealShares({
+      walletId, keygenId: kg.id, threshold: kg.threshold, parties: kg.parties, membershipVersion: kg.membershipVersion,
+      recipients: kg.participants.map((p) => ({ participantId: p.participantId, partyIndex: p.partyIndex, publicKey: fromB64url(p.encryptionKey!) })),
+    });
+    await owner.api.uploadDeal(walletId, kg, out.fingerprint, out.envelopes);
+    for (const d of devices) {
+      const env = await d.api.myKeygenEnvelope(walletId, dealt.id);
+      const ctx = { walletId, keygenId: env.keygenId, participantId: env.participantId, partyIndex: env.partyIndex, threshold: env.threshold,
+        parties: env.parties, membershipVersion: env.membershipVersion, fingerprint: env.fingerprint };
+      const share = await openShareEnvelope(await d.shares.recipientPrivateKey(dealt.id), ctx, { enc: fromB64url(env.enc), ct: fromB64url(env.ct) });
+      await d.shares.putShare({ ...ctx, storedAt: new Date().toISOString() }, share);
+      await d.api.acknowledgeShare(walletId, env);
+    }
+    const before = await owner.api.sharedWallet(walletId);
+    expect(before.key).toMatchObject({ status: 'initialized', activeKeyMode: 'dealer', upgrading: false, fingerprint: out.fingerprint });
+
+    // 2. The owner recreates it with DKG; a dealer ceremony cannot replace it.
+    expect(await code(owner.api.startKeyGeneration(walletId))).toBe('KEY_ALREADY_INITIALIZED');
+    const up = await owner.api.startKeyGeneration(walletId, 'dkg');
+    expect(up).toMatchObject({ mode: 'dkg', replacesKeygenId: dealt.id });
+    const during = await devices[1]!.api.sharedWallet(walletId);
+    expect(during.key).toMatchObject({ status: 'initialized', upgrading: true, keyGenerationId: dealt.id });
+
+    await run(devices, walletId);
+    const after = await owner.api.sharedWallet(walletId);
+    expect(after.key).toMatchObject({ status: 'initialized', activeKeyMode: 'dkg', upgrading: false, keyGenerationId: up.id });
+    expect(after.key.fingerprint).not.toBe(out.fingerprint);
+    expect(await code(owner.api.startKeyGeneration(walletId, 'dkg'))).toBe('KEY_ALREADY_DKG');
+
+    // 3. Each device now holds only its share of the new key, and any T of them sign.
+    const keys = await Promise.all(devices.map(async (d, i) => {
+      expect(await d.shares.shareInfo(walletId)).toMatchObject({ keygenId: up.id, partyIndex: i + 1, fingerprint: after.key.fingerprint });
+      return decodeKeyShare(await d.shares.shareBytes(walletId));
+    }));
+    const msg = crypto.getRandomValues(new Uint8Array(32));
+    const parties = [keys[0]!, keys[2]!].map((k) => new QdParty(k));
+    const sig = signLocally(parties, { sid: crypto.getRandomValues(new Uint8Array(32)), act: [1, 3], derivationIndex: 0, msg });
+    expect(verify(parties[0]!.publicKey(0), msg, sig)).toBe(true);
+  }, 300_000);
 });

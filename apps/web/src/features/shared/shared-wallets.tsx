@@ -1578,7 +1578,9 @@ const DKG_PHASE: Record<string, string> = {
 function KeySetup({ wallet }: { wallet: SharedWallet }) {
   const qc = useQueryClient();
   const status = wallet.key.status;
-  const open = status === 'in_progress' || status === 'awaiting_provisioning';
+  // ADR 0027: an upgrade ceremony runs while the old key stays active ("initialized").
+  const upgrading = wallet.key.upgrading === true;
+  const open = status === 'in_progress' || status === 'awaiting_provisioning' || upgrading;
   const kgQ = useQuery({
     queryKey: ['shared-keygen', wallet.id],
     queryFn: async () => (await getApi()).currentKeyGeneration(wallet.id),
@@ -1605,6 +1607,7 @@ function KeySetup({ wallet }: { wallet: SharedWallet }) {
   // DKG is the default wherever the server allows it (ADR 0027); the trusted dealer remains as a fallback.
   const [mode, setMode] = useState<'dkg' | 'dealer'>(wallet.key.dkgAvailable ? 'dkg' : 'dealer');
   const [joined, setJoined] = useState(false);
+  const [fundsMoved, setFundsMoved] = useState(false);
   const [dkgNote, setDkgNote] = useState<string | null>(null);
 
   const isOwner = wallet.me.role === 'owner';
@@ -1644,6 +1647,13 @@ function KeySetup({ wallet }: { wallet: SharedWallet }) {
       if (mode === 'dkg') setJoined(true);
     });
   const isDkg = kg?.mode === 'dkg';
+  const canUpgrade = isOwner && status === 'initialized' && !upgrading && wallet.key.dkgAvailable === true && wallet.key.activeKeyMode === 'dealer';
+  const upgrade = () =>
+    run('upgrade', async () => {
+      await (await getApi()).startKeyGeneration(wallet.id, 'dkg');
+      setJoined(true);
+      setFundsMoved(false);
+    });
 
   // DKG: once this member chose to take part, advance one step at a time while the page is open.
   useEffect(() => {
@@ -1800,6 +1810,32 @@ function KeySetup({ wallet }: { wallet: SharedWallet }) {
             {holdsCurrent ? `This device holds share #${heldShare!.partyIndex}.` : local.data?.storeUnlocked === false && local.data.storeExists ? 'Unlock to check this device’s share.' : 'This device does not hold a share of the current key.'}
           </p>
           {holdsCurrent && <ShareBackupExport wallet={wallet} partyIndex={heldShare!.partyIndex} />}
+          {upgrading && (
+            <p className="mt-2 text-[13px] text-muted">
+              A new key is being created by all members. Don&apos;t start payment requests now: open ones are cancelled when the new key becomes active.
+            </p>
+          )}
+          {canUpgrade && (
+            <details className="mt-3 rounded border border-subtle p-3 text-sm">
+              <summary className="cursor-pointer font-medium">Recreate the key with distributed key generation</summary>
+              <p className="mt-2 text-[13px] text-muted">
+                This key was made by your device as trusted dealer. Recreating it lets every member create part of a new key, so no device ever held
+                the whole key. The shared accounts get <strong>new addresses</strong>, and each device&apos;s current share is replaced.
+              </p>
+              <ul className="mt-2 list-disc pl-5 text-[13px] text-muted">
+                <li>Move all funds out of the shared accounts first. The server refuses while any account holds ETH.</li>
+                <li>Finish or reject open payment requests first.</li>
+                <li>Every member must keep this page open until the new key is ready.</li>
+              </ul>
+              <label className="mt-2 flex items-start gap-2 text-[13px]">
+                <input type="checkbox" checked={fundsMoved} onChange={(e) => setFundsMoved(e.target.checked)} className="mt-1" />
+                <span>I moved all funds out of the shared accounts.</span>
+              </label>
+              <Button className="mt-2" size="sm" loading={busy === 'upgrade'} disabled={!fundsMoved || busy !== null} onClick={() => void upgrade()}>
+                Recreate key with DKG
+              </Button>
+            </details>
+          )}
           {!holdsCurrent && mine && wallet.key.keyGenerationId && wallet.key.fingerprint && (
             <>
               {passwordGate}

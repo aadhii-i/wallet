@@ -48,6 +48,8 @@ const (
 	KeygenFailMembershipChanged = "membership_changed"
 	KeygenFailDecryption        = "decryption_failed"
 	KeygenFailVerification      = "share_verification_failed"
+	// KeygenFailOldAccountsFunded: an upgrade found funds at the replaced key's accounts.
+	KeygenFailOldAccountsFunded = "old_accounts_funded"
 )
 
 // KeygenMode: trusted dealer (ADR 0018) or distributed key generation (ADR 0027).
@@ -91,13 +93,16 @@ type KeyGeneration struct {
 	Parties           int
 	DealerMemberID    uuid.UUID // dealer, or (mode dkg) the owner who started it
 	Mode              KeygenMode
-	Status            KeygenStatus
-	FailureReason     string
-	Fingerprint       []byte // SHA3-256 master-key fingerprint, set when envelopes are committed
-	DealerSignature   []byte // dealer device signature over the deal commitment
-	CreatedAt         time.Time
-	ExpiresAt         time.Time
-	EndedAt           *time.Time
+	// ReplacesKeygenID: this ceremony replaces the wallet's active key (ADR 0027
+	// upgrade to DKG). The old key stays active until this one completes.
+	ReplacesKeygenID *uuid.UUID
+	Status           KeygenStatus
+	FailureReason    string
+	Fingerprint      []byte // SHA3-256 master-key fingerprint, set when envelopes are committed
+	DealerSignature  []byte // dealer device signature over the deal commitment
+	CreatedAt        time.Time
+	ExpiresAt        time.Time
+	EndedAt          *time.Time
 }
 
 // KeygenParticipant is one party slot. PartyIndex is the Shamir evaluation point i.
@@ -123,7 +128,8 @@ type KeygenParticipant struct {
 type SharedKeygens interface {
 	// CreateKeyGeneration fails with ErrStale if the wallet's membership
 	// version moved, and ErrConflict if a ceremony is already open or the
-	// wallet already has an active key.
+	// wallet already has an active key, unless kg.ReplacesKeygenID names that
+	// active key (an upgrade, ADR 0027).
 	CreateKeyGeneration(ctx context.Context, kg *KeyGeneration, parts []*KeygenParticipant) error
 	GetKeyGeneration(ctx context.Context, keygenID uuid.UUID) (*KeyGeneration, []*KeygenParticipant, error)
 	// LatestKeyGeneration returns the most recent ceremony for the wallet, or ErrNotFound.

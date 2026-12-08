@@ -1105,3 +1105,32 @@ func ParseRelayerKeys(raw map[int64]string) (map[int64]*ecdsa.PrivateKey, error)
 	}
 	return out, nil
 }
+
+// FundedAddresses implements AccountFunds: the addresses holding ETH on any
+// execution chain with an RPC upstream. With no such chain it cannot tell.
+func (r *Relayer) FundedAddresses(ctx context.Context, addresses []string) ([]string, error) {
+	if len(r.ChainIDs) == 0 {
+		return nil, errors.New("no execution chain is configured")
+	}
+	var funded []string
+	for _, a := range addresses {
+		if !common.IsHexAddress(a) {
+			return nil, fmt.Errorf("invalid account address %q", a)
+		}
+		for _, id := range r.ChainIDs {
+			chain, ok := r.chains(id)
+			if !ok {
+				return nil, fmt.Errorf("chain %d has no RPC upstream", id)
+			}
+			bal, err := r.balance(ctx, chain, common.HexToAddress(a))
+			if err != nil {
+				return nil, fmt.Errorf("chain %d: %w", id, err)
+			}
+			if bal.Sign() > 0 {
+				funded = append(funded, a)
+				break
+			}
+		}
+	}
+	return funded, nil
+}

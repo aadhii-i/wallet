@@ -87,4 +87,36 @@ func Dkg(t *testing.T, st store.Store) {
 		t.Fatalf("status %s", fin.Status)
 	}
 	wantErr(t, sw.PutDkgMessage(ctx, &store.DkgMessage{KeygenID: kg.ID, Kind: store.DkgCommitR, From: 1, To: 0, SetIndex: 9, Payload: []byte("x")}, now), store.ErrKeygenClosed)
+
+	// Replacing the active key: only a ceremony naming that key may start.
+	other := uuid.New()
+	bad := &store.KeyGeneration{ID: uuid.New(), WalletID: w.ID, MembershipVersion: 1, Threshold: 1, Parties: 1, DealerMemberID: owner.ID,
+		Mode: store.KeygenModeDKG, ReplacesKeygenID: &other, Status: store.KeygenCollectingKeys, CreatedAt: now, ExpiresAt: now.Add(time.Hour)}
+	wantErr(t, sw.CreateKeyGeneration(ctx, bad, []*store.KeygenParticipant{{KeygenID: bad.ID, MemberID: owner.ID, PartyIndex: 1}}), store.ErrConflict)
+	replaces := kg.ID
+	up := &store.KeyGeneration{ID: uuid.New(), WalletID: w.ID, MembershipVersion: 1, Threshold: 1, Parties: 1, DealerMemberID: owner.ID,
+		Mode: store.KeygenModeDKG, ReplacesKeygenID: &replaces, Status: store.KeygenCollectingKeys, CreatedAt: now, ExpiresAt: now.Add(time.Hour)}
+	must(t, sw.CreateKeyGeneration(ctx, up, []*store.KeygenParticipant{{KeygenID: up.ID, MemberID: owner.ID, PartyIndex: 1}}))
+	got, _, err = sw.GetKeyGeneration(ctx, up.ID)
+	must(t, err)
+	if got.ReplacesKeygenID == nil || *got.ReplacesKeygenID != kg.ID {
+		t.Fatalf("replaces %v", got.ReplacesKeygenID)
+	}
+	cur, err := sw.GetWallet(ctx, w.ID)
+	must(t, err)
+	if cur.KeyStatus != store.KeyActive || *cur.KeyGenerationID != kg.ID {
+		t.Fatal("the old key must stay active during the upgrade")
+	}
+	_, err = sw.RegisterEncryptionKey(ctx, up.ID, owner.ID, bytes.Repeat([]byte{1}, 1216), bytes.Repeat([]byte{2}, 64), now)
+	must(t, err)
+	fp2 := bytes.Repeat([]byte{8}, 32)
+	_, err = sw.CompleteDkg(ctx, up.ID, fp2, map[uuid.UUID][]byte{owner.ID: bytes.Repeat([]byte{9}, 32)}, now)
+	must(t, err)
+	_, err = sw.AckProvisioning(ctx, up.ID, owner.ID, fp2, []byte("sig"), now)
+	must(t, err)
+	cur, err = sw.GetWallet(ctx, w.ID)
+	must(t, err)
+	if cur.KeyStatus != store.KeyActive || *cur.KeyGenerationID != up.ID || !bytes.Equal(cur.KeyFingerprint, fp2) {
+		t.Fatalf("after upgrade %+v", cur)
+	}
 }

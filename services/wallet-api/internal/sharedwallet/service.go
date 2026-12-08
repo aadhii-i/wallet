@@ -56,7 +56,8 @@ var (
 type Service struct {
 	store     store.Store
 	now       func() time.Time
-	enableDKG bool // ADR 0027; see WithDKG
+	enableDKG bool         // ADR 0027; see WithDKG
+	funds     AccountFunds // balance checks before replacing a key; see WithAccountFunds
 }
 
 func NewService(st store.Store) *Service {
@@ -133,6 +134,8 @@ type View struct {
 	KeyGenParts []*store.KeygenParticipant
 	// DKGAvailable: this server allows distributed key generation (ADR 0027).
 	DKGAvailable bool
+	// ActiveKeyMode: how the active key was made ("dealer" or "dkg"); empty without an active key.
+	ActiveKeyMode store.KeygenMode
 	// AccountKeys are the registered pk_j (and QdAccount addresses) under the active key.
 	AccountKeys map[uuid.UUID]*store.AccountKey
 	// RelinkedAt: when each participant's seat last moved to a new device (ADR 0025).
@@ -224,6 +227,11 @@ func (s *Service) GetWallet(ctx context.Context, p *auth.Principal, walletID uui
 	v.RelinkedAt = s.relinkedAt(ctx, members)
 	if v.KeyGen, v.KeyGenParts, err = s.latestKeygen(ctx, walletID); err != nil {
 		return nil, err
+	}
+	if w.KeyStatus == store.KeyActive && w.KeyGenerationID != nil {
+		if active, _, err := s.store.SharedWallets().GetKeyGeneration(ctx, *w.KeyGenerationID); err == nil {
+			v.ActiveKeyMode = modeOf(active)
+		}
 	}
 	if me.Role == store.RoleOwner {
 		if v.Invitations, err = s.store.SharedWallets().ListInvitations(ctx, walletID); err != nil {

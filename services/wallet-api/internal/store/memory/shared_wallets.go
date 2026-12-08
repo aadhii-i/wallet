@@ -172,14 +172,19 @@ func (s *sharedStore) membershipChangedLocked(w *store.SharedWallet, now time.Ti
 			s.failKeygenLocked(kg, store.KeygenFailMembershipChanged, now)
 		}
 	}
-	// An open signing session was set up for the old membership's key.
+	s.supersedeOpenWorkLocked(w.ID, store.SigningFailMembershipChanged, now)
+}
+
+// supersedeOpenWorkLocked fails open signing sessions and supersedes open
+// proposals that have no verified signature yet.
+func (s *sharedStore) supersedeOpenWorkLocked(walletID uuid.UUID, reason string, now time.Time) {
 	for _, ss := range s.sessions {
-		if ss.WalletID == w.ID && ss.Status.Open() {
-			s.failSessionLocked(ss, store.SigningFailMembershipChanged, nil, now)
+		if ss.WalletID == walletID && ss.Status.Open() {
+			s.failSessionLocked(ss, reason, nil, now)
 		}
 	}
 	for _, p := range s.proposals {
-		if p.WalletID == w.ID && (p.Status == store.ProposalPending || p.Status == store.ProposalApproved) {
+		if p.WalletID == walletID && (p.Status == store.ProposalPending || p.Status == store.ProposalApproved) {
 			// A proposal that already has a verified signature is not
 			// superseded: its execution was fully authorised beforehand.
 			if s.signedLocked(p.ID) {

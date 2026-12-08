@@ -22,6 +22,10 @@ func cpKeygen(kg *store.KeyGeneration) *store.KeyGeneration {
 	c := *kg
 	c.Fingerprint = cpBytes(kg.Fingerprint)
 	c.DealerSignature = cpBytes(kg.DealerSignature)
+	if kg.ReplacesKeygenID != nil {
+		id := *kg.ReplacesKeygenID
+		c.ReplacesKeygenID = &id
+	}
 	return &c
 }
 
@@ -170,7 +174,8 @@ func (s *sharedStore) CreateKeyGeneration(_ context.Context, kg *store.KeyGenera
 	if w.MembershipVersion != kg.MembershipVersion {
 		return store.ErrStale
 	}
-	if w.KeyStatus == store.KeyActive {
+	if w.KeyStatus == store.KeyActive &&
+		(kg.ReplacesKeygenID == nil || w.KeyGenerationID == nil || *kg.ReplacesKeygenID != *w.KeyGenerationID) {
 		return store.ErrConflict
 	}
 	for _, other := range s.keygens {
@@ -310,6 +315,10 @@ func (s *sharedStore) AckProvisioning(_ context.Context, keygenID, memberID uuid
 	kg.Status = store.KeygenComplete
 	kg.EndedAt = &t
 	s.wipeDkgEnvelopesLocked(kg.ID)
+	if kg.ReplacesKeygenID != nil {
+		// Work set up for the replaced key can no longer be signed.
+		s.supersedeOpenWorkLocked(w.ID, store.SigningFailKeyReplaced, now)
+	}
 	id := kg.ID
 	w.KeyStatus, w.KeyGenerationID, w.KeyFingerprint = store.KeyActive, &id, cpBytes(kg.Fingerprint)
 	return cpKeygen(kg), nil

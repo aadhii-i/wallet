@@ -115,6 +115,14 @@ func writeErr(w http.ResponseWriter, r *http.Request, err error) {
 		httpx.Forbidden(w, r, "NOT_ELIGIBLE", err.Error())
 	case errors.Is(err, ErrDuplicateVote):
 		httpx.Conflict(w, r, "DUPLICATE_VOTE", err.Error())
+	case errors.Is(err, ErrUpgradeNotNeeded):
+		httpx.Conflict(w, r, "KEY_ALREADY_DKG", err.Error())
+	case errors.Is(err, ErrUpgradeOpenWork):
+		httpx.Conflict(w, r, "OPEN_PAYMENT_REQUESTS", err.Error())
+	case errors.Is(err, ErrUpgradeFunded):
+		httpx.Conflict(w, r, "ACCOUNTS_HAVE_FUNDS", err.Error())
+	case errors.Is(err, ErrUpgradeFundsCheck):
+		httpx.Conflict(w, r, "FUNDS_CHECK_UNAVAILABLE", err.Error())
 	case errors.Is(err, ErrDkgDisabled):
 		httpx.Forbidden(w, r, "DKG_DISABLED", err.Error())
 	case errors.Is(err, ErrDkgWrongMode):

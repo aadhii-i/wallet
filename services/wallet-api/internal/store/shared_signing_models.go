@@ -76,6 +76,7 @@ const (
 	SigningFailExpired           = "expired"
 	SigningFailCancelled         = "cancelled"
 	SigningFailMembershipChanged = "membership_changed"
+	SigningFailKeyReplaced       = "key_replaced"
 	SigningFailInvalidCommitment = "invalid_commitment"
 	SigningFailInvalidSignature  = "invalid_signature"
 	SigningFailParticipantAbort  = "participant_abort"

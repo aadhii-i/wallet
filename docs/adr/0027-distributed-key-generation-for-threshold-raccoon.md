@@ -123,11 +123,22 @@ an offline member, a corrupted envelope, a wrong trial response (server fails
 the ceremony) and a reveal that does not match its commitment; Playwright runs
 a 2-of-3 ceremony in three browsers.
 
+### Replacing an existing dealer-made key (migration 00021)
+
+The owner can recreate an active dealer-made key with DKG ("Recreate key with
+DKG"). `QdAccount` addresses derive from the key and the contract cannot
+change its key, so the accounts get new addresses and each device's old share
+is replaced. To avoid stranding funds the server refuses unless no native
+custody depends on the key, no payment request is open, and every account
+address of the active key holds no ETH on any chain it can read (checked at
+the start and again just before the new key is handed out; if it cannot read
+balances it refuses). The old key stays the wallet's key until every member
+acknowledged the new one; open payment requests are then superseded. Shared
+accounts only send ETH, so ETH is the only asset checked.
+
 **Limits:** every member must keep the page open until the ceremony finishes;
 a reload during the trial loses the in-memory trial state and the ceremony
-must be restarted (no secret is reused: each trial sid is burned). Re-keying
-an existing dealer-made wallet uses the same flow once its membership changes
-(rekey); there is no in-place conversion of an active key.
+must be restarted (no secret is reused: each trial sid is burned).
 
 ## Rejected alternatives
 

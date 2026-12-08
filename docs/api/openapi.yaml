@@ -1646,7 +1646,12 @@ paths:
         T = ceil(N × policy) and the membership version. Any join or revocation fails it.
         Mode `dealer` (default, no body): the owner's device is the trusted dealer (ADR 0018).
         Mode `dkg` (ADR 0027): every participant contributes; nobody deals. Needs ENABLE_DKG on the server.
-        Errors: FORBIDDEN, WRONG_DEVICE, KEYGEN_IN_PROGRESS, KEY_ALREADY_INITIALIZED, DKG_DISABLED.
+        Mode `dkg` may also replace an active dealer-made key (`replacesKeygenId` is set). The old key stays the
+        wallet's key until the new one completes; then open payment requests are superseded and the accounts get new
+        addresses. Refused while native custody exists, a payment request is open, or any account of the active key
+        holds ETH on a chain the server can read.
+        Errors: FORBIDDEN, WRONG_DEVICE, KEYGEN_IN_PROGRESS, KEY_ALREADY_INITIALIZED, DKG_DISABLED, KEY_ALREADY_DKG,
+        OPEN_PAYMENT_REQUESTS, ACCOUNTS_HAVE_FUNDS, FUNDS_CHECK_UNAVAILABLE, NATIVE_MIGRATION_REQUIRED.
       security: [{ cookieAuth: [] }, { bearerAuth: [] }]
       requestBody:
         required: false
@@ -2416,6 +2421,7 @@ components:
         parties: { type: integer }
         membershipVersion: { type: integer }
         mode: { type: string, enum: [dealer, dkg], description: "ADR 0018 trusted dealer or ADR 0027 distributed key generation." }
+        replacesKeygenId: { type: [string, "null"], format: uuid, description: "ADR 0027: the active key this ceremony replaces." }
         dealerParticipantId: { type: string, format: uuid }
         fingerprint: { type: [string, "null"], description: SHA3-256 master-key fingerprint (hex), set when envelopes are committed }
         keysRegistered: { type: integer }
@@ -2458,6 +2464,8 @@ components:
           properties:
             status: { type: string, enum: [not_initialized, in_progress, awaiting_provisioning, initialized, failed, rekey_required] }
             dkgAvailable: { type: boolean, description: "ADR 0027: the server allows mode dkg." }
+            activeKeyMode: { type: string, enum: [dealer, dkg], description: How the active key was made. }
+            upgrading: { type: boolean, description: "A DKG ceremony is replacing the active key." }
             generation: { $ref: "#/components/schemas/KeyGenerationSummary" }
             keyGenerationId: { type: string, format: uuid }
             fingerprint: { type: string }

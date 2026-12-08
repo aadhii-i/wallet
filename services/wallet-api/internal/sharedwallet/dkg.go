@@ -495,6 +495,17 @@ func (s *Service) finishDkgIfReady(ctx context.Context, p *auth.Principal, kg *s
 			return ErrDkgDisagreement
 		}
 	}
+	if kg.ReplacesKeygenID != nil {
+		// Funds may have arrived at the old accounts while the ceremony ran.
+		w, err := s.store.SharedWallets().GetWallet(ctx, kg.WalletID)
+		if err != nil {
+			return err
+		}
+		if err := s.checkAccountsEmpty(ctx, w); err != nil {
+			s.failDkg(ctx, p, kg, store.KeygenFailOldAccountsFunded, err.Error())
+			return err
+		}
+	}
 	_, parts, err := s.store.SharedWallets().GetKeyGeneration(ctx, kg.ID)
 	if err != nil {
 		return err

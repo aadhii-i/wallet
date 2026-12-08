@@ -48,8 +48,9 @@ func keygenSummaryJSON(kg *store.KeyGeneration, parts []*store.KeygenParticipant
 		"id": kg.ID.String(), "status": string(kg.Status), "failureReason": kg.FailureReason,
 		"threshold": kg.Threshold, "parties": kg.Parties, "membershipVersion": kg.MembershipVersion,
 		"dealerParticipantId": kg.DealerMemberID.String(), "fingerprint": hexOrNil(kg.Fingerprint),
-		"mode":           string(modeOf(kg)),
-		"keysRegistered": registered, "provisioned": provisioned,
+		"mode":             string(modeOf(kg)),
+		"replacesKeygenId": uuidOrNil(kg.ReplacesKeygenID),
+		"keysRegistered":   registered, "provisioned": provisioned,
 		"createdAt": ts(kg.CreatedAt), "expiresAt": ts(kg.ExpiresAt),
 	}
 	if kg.EndedAt != nil {
@@ -89,6 +90,11 @@ func keygenJSON(v *KeygenView) map[string]any {
 
 func keyJSON(v *View) map[string]any {
 	out := map[string]any{"status": KeyInitStatus(v.Wallet, v.KeyGen), "dkgAvailable": v.DKGAvailable}
+	if v.ActiveKeyMode != "" {
+		out["activeKeyMode"] = string(v.ActiveKeyMode)
+	}
+	// ADR 0027: a DKG ceremony replacing the active key; the old key stays usable meanwhile.
+	out["upgrading"] = v.Wallet.KeyStatus == store.KeyActive && v.KeyGen != nil && v.KeyGen.Status.Open() && v.KeyGen.ReplacesKeygenID != nil
 	if v.KeyGen != nil {
 		out["generation"] = keygenSummaryJSON(v.KeyGen, v.KeyGenParts)
 	}
@@ -327,4 +333,11 @@ func (h *Handlers) dkgMessages(w http.ResponseWriter, r *http.Request) {
 		out[i] = dkgMessageJSON(m)
 	}
 	httpx.WriteJSON(w, http.StatusOK, map[string]any{"messages": out})
+}
+
+func uuidOrNil(id *uuid.UUID) any {
+	if id == nil {
+		return nil
+	}
+	return id.String()
 }

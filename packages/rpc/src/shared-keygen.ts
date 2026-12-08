@@ -22,6 +22,8 @@ export interface KeyGenerationSummary {
   dealerParticipantId: string;
   /** "dealer" (ADR 0018) or "dkg" (ADR 0027). Older servers omit it: dealer. */
   mode?: 'dealer' | 'dkg';
+  /** ADR 0027: the active key this ceremony replaces, if any. */
+  replacesKeygenId?: string | null;
   fingerprint: string | null;
   keysRegistered: number;
   provisioned: number;
@@ -51,6 +53,10 @@ export interface SharedWalletKey {
   status: KeyInitStatus;
   /** ADR 0027: this server allows distributed key generation (mode "dkg"). */
   dkgAvailable?: boolean;
+  /** How the active key was made. */
+  activeKeyMode?: 'dealer' | 'dkg';
+  /** A DKG ceremony is replacing the active key; the old key stays usable until it completes. */
+  upgrading?: boolean;
   generation?: KeyGenerationSummary;
   keyGenerationId?: string;
   fingerprint?: string;

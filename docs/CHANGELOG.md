@@ -12,7 +12,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 - **Distributed key generation for shared wallets** (testnet; the default setup when the server enables it) — every
   member's device contributes a piece of the Threshold Raccoon key; no device
-  ever holds the whole key. Server flag `ENABLE_DKG`, migration 00020.
+  ever holds the whole key. Owners can also recreate an existing dealer-made
+  key with DKG once its accounts are empty. Server flag `ENABLE_DKG`,
+  migrations 00020 and 00021.
   See [`docs/changes/2026-12-05-dkg.md`](changes/2026-12-05-dkg.md)
   and [`docs/adr/0027-distributed-key-generation-for-threshold-raccoon.md`](adr/0027-distributed-key-generation-for-threshold-raccoon.md).
 

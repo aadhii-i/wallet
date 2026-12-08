@@ -17,7 +17,7 @@ import (
 // and a ceremony step can never interleave.
 
 const keygenCols = `id, wallet_id, membership_version, threshold, parties, dealer_member_id, status, failure_reason,
-	fingerprint, dealer_signature, created_at, expires_at, ended_at, mode`
+	fingerprint, dealer_signature, created_at, expires_at, ended_at, mode, replaces_keygen_id`
 
 const keygenPartCols = `keygen_id, member_id, party_index, encryption_key, key_signature, key_registered_at,
 	envelope_enc, envelope_ct, envelope_hash, envelope_fingerprint, ack_signature, provisioned_at`
@@ -26,7 +26,7 @@ func scanKeygen(row pgx.Row) (*store.KeyGeneration, error) {
 	var k store.KeyGeneration
 	var status, mode string
 	if err := row.Scan(&k.ID, &k.WalletID, &k.MembershipVersion, &k.Threshold, &k.Parties, &k.DealerMemberID, &status, &k.FailureReason,
-		&k.Fingerprint, &k.DealerSignature, &k.CreatedAt, &k.ExpiresAt, &k.EndedAt, &mode); err != nil {
+		&k.Fingerprint, &k.DealerSignature, &k.CreatedAt, &k.ExpiresAt, &k.EndedAt, &mode, &k.ReplacesKeygenID); err != nil {
 		return nil, mapNotFound(err)
 	}
 	k.Status = store.KeygenStatus(status)
@@ -110,7 +110,8 @@ func (r *sharedRepo) CreateKeyGeneration(ctx context.Context, kg *store.KeyGener
 		if w.MembershipVersion != kg.MembershipVersion {
 			return store.ErrStale
 		}
-		if w.KeyStatus == store.KeyActive {
+		if w.KeyStatus == store.KeyActive &&
+			(kg.ReplacesKeygenID == nil || w.KeyGenerationID == nil || *kg.ReplacesKeygenID != *w.KeyGenerationID) {
 			return store.ErrConflict
 		}
 		// Expire a lapsed open ceremony so it does not block a new one.
@@ -134,9 +135,9 @@ func (r *sharedRepo) CreateKeyGeneration(ctx context.Context, kg *store.KeyGener
 				return err
 			}
 		}
-		if _, err := tx.Exec(ctx, `INSERT INTO shared_key_generations (`+keygenCols+`) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)`,
+		if _, err := tx.Exec(ctx, `INSERT INTO shared_key_generations (`+keygenCols+`) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15)`,
 			kg.ID, kg.WalletID, kg.MembershipVersion, kg.Threshold, kg.Parties, kg.DealerMemberID, string(kg.Status), kg.FailureReason,
-			kg.Fingerprint, kg.DealerSignature, kg.CreatedAt, kg.ExpiresAt, kg.EndedAt, string(modeOrDealer(kg.Mode))); err != nil {
+			kg.Fingerprint, kg.DealerSignature, kg.CreatedAt, kg.ExpiresAt, kg.EndedAt, string(modeOrDealer(kg.Mode)), kg.ReplacesKeygenID); err != nil {
 			return mapConflict(err) // the partial unique index enforces one open ceremony
 		}
 		for _, p := range parts {
@@ -284,9 +285,15 @@ func (r *sharedRepo) AckProvisioning(ctx context.Context, keygenID, memberID uui
 			return err
 		}
 		out = k
-		_, err = tx.Exec(ctx, `UPDATE shared_wallets SET key_status='active', key_generation_id=$2, key_fingerprint=$3 WHERE id=$1`,
-			kg.WalletID, kg.ID, kg.Fingerprint)
-		return err
+		if _, err = tx.Exec(ctx, `UPDATE shared_wallets SET key_status='active', key_generation_id=$2, key_fingerprint=$3 WHERE id=$1`,
+			kg.WalletID, kg.ID, kg.Fingerprint); err != nil {
+			return err
+		}
+		if kg.ReplacesKeygenID != nil {
+			// Work set up for the replaced key can no longer be signed.
+			return supersedeOpenWork(ctx, tx, kg.WalletID, store.SigningFailKeyReplaced, now)
+		}
+		return nil
 	})
 	return out, err
 }

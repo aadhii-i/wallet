@@ -242,8 +242,17 @@ func (s *Service) StartKeyGenerationMode(ctx context.Context, p *auth.Principal,
 		if me.DeviceID != p.DeviceID {
 			return nil, ErrWrongDevice
 		}
+		// An active key can only be replaced by a DKG key (an upgrade, ADR 0027).
+		var replaces *uuid.UUID
 		if w.KeyStatus == store.KeyActive {
-			return nil, ErrAlreadyInitialized
+			if mode != store.KeygenModeDKG {
+				return nil, ErrAlreadyInitialized
+			}
+			if err := s.checkUpgrade(ctx, w); err != nil {
+				return nil, err
+			}
+			id := *w.KeyGenerationID
+			replaces = &id
 		}
 		members, err := s.store.SharedWallets().ListMembers(ctx, walletID)
 		if err != nil {
@@ -272,7 +281,7 @@ func (s *Service) StartKeyGenerationMode(ctx context.Context, p *auth.Principal,
 		now := s.now()
 		kg := &store.KeyGeneration{
 			ID: newID(), WalletID: walletID, MembershipVersion: w.MembershipVersion,
-			Threshold: snap.RequiredApprovals, Parties: snap.ParticipantCount, DealerMemberID: me.ID, Mode: mode,
+			Threshold: snap.RequiredApprovals, Parties: snap.ParticipantCount, DealerMemberID: me.ID, Mode: mode, ReplacesKeygenID: replaces,
 			Status: store.KeygenCollectingKeys, CreatedAt: now, ExpiresAt: now.Add(keygenTTL),
 		}
 		parts := make([]*store.KeygenParticipant, len(active))
@@ -284,7 +293,8 @@ func (s *Service) StartKeyGenerationMode(ctx context.Context, p *auth.Principal,
 			continue
 		}
 		if errors.Is(err, store.ErrConflict) {
-			if cur, _ := s.store.SharedWallets().GetWallet(ctx, walletID); cur != nil && cur.KeyStatus == store.KeyActive {
+			if cur, _ := s.store.SharedWallets().GetWallet(ctx, walletID); cur != nil && cur.KeyStatus == store.KeyActive &&
+				(replaces == nil || cur.KeyGenerationID == nil || *cur.KeyGenerationID != *replaces) {
 				return nil, ErrAlreadyInitialized
 			}
 			return nil, ErrKeygenInProgress
@@ -294,7 +304,7 @@ func (s *Service) StartKeyGenerationMode(ctx context.Context, p *auth.Principal,
 		}
 		s.record(ctx, p.UserID, "shared_wallet.keygen.start", "shared_wallet", walletID.String(), map[string]any{
 			"keygen": kg.ID.String(), "threshold": kg.Threshold, "parties": kg.Parties, "membershipVersion": kg.MembershipVersion,
-			"dealer": me.ID.String(), "mode": string(mode),
+			"dealer": me.ID.String(), "mode": string(mode), "replaces": uuidOrEmpty(replaces),
 		})
 		v := viewOf(kg, parts, me)
 		if v.Dkg, err = s.dkgProgress(ctx, kg); err != nil {
@@ -520,4 +530,11 @@ func (s *Service) FailKeyGeneration(ctx context.Context, p *auth.Principal, wall
 	s.record(ctx, p.UserID, "shared_wallet.keygen.failed", "shared_wallet", walletID.String(),
 		map[string]any{"keygen": keygenID.String(), "participant": me.ID.String(), "reason": reason})
 	return s.reload(ctx, keygenID, me)
+}
+
+func uuidOrEmpty(id *uuid.UUID) string {
+	if id == nil {
+		return ""
+	}
+	return id.String()
 }

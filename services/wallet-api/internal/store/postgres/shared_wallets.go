@@ -108,19 +108,24 @@ func (r *sharedRepo) ListWalletsForUser(ctx context.Context, userID uuid.UUID) (
 	return out, rows.Err()
 }
 
-// membershipChanged bumps the version, flags a rekey and supersedes open
-// proposals. The caller must hold the wallet row FOR UPDATE.
-func membershipChanged(ctx context.Context, tx pgx.Tx, walletID uuid.UUID, now time.Time) (*store.SharedWallet, error) {
-	// Proposals that already hold a verified signature were fully authorised
-	// before the change and keep going to execution.
+// supersedeOpenWork supersedes open proposals and fails open signing
+// sessions. Proposals that already hold a verified signature were fully
+// authorised before the change and keep going to execution.
+func supersedeOpenWork(ctx context.Context, tx pgx.Tx, walletID uuid.UUID, reason string, now time.Time) error {
 	if _, err := tx.Exec(ctx, `UPDATE proposals p SET status='superseded', decided_at=$2
 		WHERE p.wallet_id=$1 AND p.status IN ('pending','approved')
 		AND NOT EXISTS (SELECT 1 FROM shared_signing_sessions s WHERE s.proposal_id=p.id AND s.status='complete')`, walletID, now); err != nil {
-		return nil, err
+		return err
 	}
-	if _, err := tx.Exec(ctx, `UPDATE shared_signing_sessions SET status='failed', failure_reason=$2, ended_at=$3
-		WHERE wallet_id=$1 AND status IN ('round1','round2','round3','combining')`,
-		walletID, store.SigningFailMembershipChanged, now); err != nil {
+	_, err := tx.Exec(ctx, `UPDATE shared_signing_sessions SET status='failed', failure_reason=$2, ended_at=$3
+		WHERE wallet_id=$1 AND status IN ('round1','round2','round3','combining')`, walletID, reason, now)
+	return err
+}
+
+// membershipChanged bumps the version, flags a rekey and supersedes open
+// proposals. The caller must hold the wallet row FOR UPDATE.
+func membershipChanged(ctx context.Context, tx pgx.Tx, walletID uuid.UUID, now time.Time) (*store.SharedWallet, error) {
+	if err := supersedeOpenWork(ctx, tx, walletID, store.SigningFailMembershipChanged, now); err != nil {
 		return nil, err
 	}
 	// A ceremony snapshot for the old membership can never produce a usable key.
