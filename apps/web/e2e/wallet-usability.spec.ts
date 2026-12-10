@@ -230,7 +230,7 @@ test('a clean individual fixture can still be removed after explicit recovery ac
   await page.getByLabel('Type REMOVE to confirm').fill('REMOVE');
   await page.getByRole('button', { name: 'Remove wallet', exact: true }).click();
   await expect(
-    page.getByRole('heading', { name: 'A multi-chain wallet. Built to adapt.', exact: true }),
+    page.getByRole('heading', { name: 'One wallet. Many ways to share.', exact: true }),
   ).toBeVisible();
 });
 

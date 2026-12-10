@@ -92,7 +92,7 @@ test.describe('onboarding → receive → send', () => {
     });
 
     await page.goto('/');
-    await expect(page.getByRole('heading', { name: 'A multi-chain wallet. Built to adapt.' })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'One wallet. Many ways to share.' })).toBeVisible();
     await page.getByRole('link', { name: 'Create a new wallet' }).click();
 
     // Security explainer
@@ -129,11 +129,17 @@ test.describe('onboarding → receive → send', () => {
     await openFromNav(page, 'Home');
 
     // Receive: read our address from the receive sheet.
-    await page.getByRole('button', { name: 'Receive' }).click();
+    const receive = page.getByRole('button', { name: 'Receive', exact: true });
+    await receive.click();
     const address = (await page.getByRole('dialog').locator('[aria-label^="0x"]').first().getAttribute('aria-label'))!;
     expect(address).toMatch(/^0x[0-9a-fA-F]{40}$/);
-    await expect(page.getByRole('img', { name: /QR code/ })).toBeVisible();
+    await expect(page.getByRole('img', { name: `QR code for ${address}` })).toBeVisible();
+    await page.context().grantPermissions(['clipboard-read', 'clipboard-write']);
+    await page.getByRole('dialog').getByRole('button', { name: 'Copy address' }).click();
+    await expect(page.getByRole('dialog').getByText('Copied', { exact: true })).toBeVisible();
+    expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(address);
     await page.keyboard.press('Escape');
+    await expect(receive).toBeFocused();
 
     // Fund from Anvil's unlocked account 0.
     await rpc('eth_sendTransaction', [{ from: ANVIL_ACCOUNT_0, to: address, value: '0xde0b6b3a7640000' }]); // 1 ETH

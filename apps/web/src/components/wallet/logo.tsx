@@ -1,4 +1,3 @@
-/** Supplied Chamelo artwork. Display branding only; stored wallet identities stay stable. */
 export function Logo({
   size = 28,
   withText = true,
@@ -9,14 +8,14 @@ export function Logo({
   return (
     <span className="inline-flex items-center gap-2.5">
       <img
-        src="/images/chamelo-logo.png"
+        src="/icon.svg"
         width={size}
         height={size}
         alt={withText ? '' : 'Chamelo'}
         className="block shrink-0 object-contain"
       />
       {withText && (
-        <span className="text-[17px] font-bold tracking-tight">Chamelo</span>
+        <span className="text-[17px] font-extrabold tracking-[-0.04em]">Chamelo</span>
       )}
     </span>
   );

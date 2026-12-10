@@ -121,7 +121,7 @@ function WalletPreview() {
             <div className={styles.previewBalance}>
               <span>Balance on Ethereum Sepolia</span>
               <strong>0.00 ETH</strong>
-              <small>Your next chapter starts here.</small>
+              <small>Individual Wallet</small>
             </div>
             <div className={styles.previewActions}>
               {previewActions.map(({ icon: Icon, label }) => (
@@ -284,28 +284,25 @@ export function WalletLanding({ preview = false }: { preview?: boolean }) {
               data-hero
             >
               <div className={styles.heroCopy} data-hero-copy>
-                <span className={styles.eyebrow}>
-                  <ShieldCheck size={15} /> Your wallet. Your way.
-                </span>
                 <h1 id="hero-heading">
-                  {['A', 'multi-chain', 'wallet.'].map((word) => (
+                  {['One', 'wallet.'].map((word) => (
                     <span key={word} data-hero-word>
                       {word}{' '}
                     </span>
                   ))}
                   <br />
-                  {['Built', 'to'].map((word) => (
+                  {['Many', 'ways', 'to'].map((word) => (
                     <span key={word} data-hero-word>
                       {word}{' '}
                     </span>
                   ))}
                   <span className={styles.accent} data-hero-word>
-                    adapt.
+                    share.
                   </span>
                 </h1>
                 <p>
-                  One place for your digital assets. A space to share control.
-                  Meet Chamelo — a wallet for you, and the people you trust.
+                  Manage assets across six blockchain ecosystems. Send from your
+                  own wallet or approve payments together with your group.
                 </p>
                 <div className={styles.heroButtons}>
                   <Link href={enterHref} className={styles.primaryCta}>

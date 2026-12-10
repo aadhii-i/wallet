@@ -27,28 +27,17 @@ export function WalletHeader() {
   const router = useRouter();
 
   return (
-    <header className="relative mb-2 flex items-center justify-between gap-2">
-      <button
-        type="button"
-        onClick={() => setSheet('network')}
-        className="inline-flex h-9 max-w-[38%] items-center gap-1.5 rounded-full border border-line bg-surface px-2.5 text-[13px] font-medium hover:bg-surface-hover"
-        aria-label={`Network: ${network.name}. Change network`}
-      >
-        <NetworkDot network={network} />
-        <span className="truncate">{network.shortName}</span>
-        <ChevronDown size={14} className="shrink-0 text-subtle" />
-      </button>
-
-      <div className="flex min-w-0 flex-1 flex-col items-center">
+    <header className="relative grid grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto] items-start gap-2 rounded-2xl border border-line bg-surface p-2 sm:gap-3 sm:p-3">
+      <div className="flex min-w-0 flex-col">
         <button
           type="button"
           onClick={() => setSheet('account')}
-          className="inline-flex h-9 min-w-0 items-center gap-2 rounded-full px-2 hover:bg-surface-hover"
+          className="inline-flex min-h-11 min-w-0 items-center gap-2 rounded-xl border border-line bg-sunken px-2 hover:bg-surface-hover sm:px-3"
           aria-label={`Account: ${account?.name}. Switch account`}
         >
-          {address && <Identicon address={address} size={22} />}
+          {address && <Identicon address={address} size={20} />}
           <AnimatePresence mode="wait" initial={false}>
-            <motion.span key={account?.index} className="truncate text-[15px] font-semibold" initial={{ opacity: 0, y: 6 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -6 }} transition={t.fast}>
+            <motion.span key={account?.index} className="min-w-0 flex-1 truncate text-left text-sm font-semibold" initial={{ opacity: 0, y: 6 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -6 }} transition={t.fast}>
               {account?.name ?? '—'}
             </motion.span>
           </AnimatePresence>
@@ -64,8 +53,27 @@ export function WalletHeader() {
         {hederaMainnet && address && !hedera.ready && <span role="status" className="text-xs text-subtle">{hedera.isFetching ? 'Checking mainnet account…' : 'Mainnet account unavailable'}</span>}
       </div>
 
-      <div className="relative flex w-[38%] justify-end">
-        <button type="button" aria-label="Wallet menu" aria-expanded={menu} onClick={() => setMenu((m) => !m)} className="inline-flex h-9 w-9 items-center justify-center rounded-full text-muted hover:bg-surface-hover hover:text-ink">
+      <button
+        type="button"
+        onClick={() => setSheet('network')}
+        className="inline-flex min-h-11 min-w-0 items-center gap-1.5 rounded-xl border border-line bg-sunken px-2 sm:px-3 text-[13px] font-medium hover:bg-surface-hover"
+        aria-label={`Network: ${network.name}. Change network`}
+      >
+        <NetworkDot network={network} />
+        <span className="min-w-0 flex-1 text-left">
+          <span className="block truncate sm:hidden">{network.shortName}</span>
+          <span className="hidden truncate sm:block">{network.name}</span>
+          {network.kind !== 'mainnet' && (
+            <span className="block text-[11px] font-semibold text-muted">
+              {network.kind === 'testnet' ? 'Testnet' : 'Local network'}
+            </span>
+          )}
+        </span>
+        <ChevronDown size={14} className="shrink-0 text-subtle" />
+      </button>
+
+      <div className="relative flex justify-end">
+        <button type="button" aria-label="Wallet menu" aria-expanded={menu} onClick={() => setMenu((m) => !m)} className="inline-flex h-11 w-9 items-center justify-center rounded-xl text-muted hover:bg-surface-hover hover:text-ink">
           <MoreVertical size={20} />
         </button>
         <AnimatePresence>

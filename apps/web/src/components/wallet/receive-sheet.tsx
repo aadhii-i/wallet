@@ -342,16 +342,18 @@ export function ReceiveSheet({
       title={`Receive on ${network.name}`}
     >
       <div className="flex flex-col items-center text-center">
-        <div className="mb-3 flex items-center gap-2">
-          {address && <Identicon address={address} size={24} />}
-          <span className="font-semibold">{account.name}</span>
+        <div className="mb-3 flex w-full items-center gap-3 rounded-2xl border border-line bg-surface px-3 py-2.5 text-left">
+          {address && <Identicon address={address} size={30} />}
+          <div className="min-w-0 flex-1">
+            <div className="truncate font-semibold">{account.name}</div>
+            <div className="text-xs text-muted">{network.name}</div>
+          </div>
+          {network.kind !== 'mainnet' && (
+            <span className="rounded-full bg-warning-soft px-2 py-1 text-xs font-semibold">
+              {network.kind === 'testnet' ? 'Testnet' : 'Local'}
+            </span>
+          )}
         </div>
-        <details className="mb-3 text-xs text-subtle">
-          <summary className="cursor-pointer">Technical account details</summary>
-          <p className="mt-2">
-            Derivation path <span className="font-mono">{path}</span>
-          </p>
-        </details>
         {canChooseBtcType && (
           <div className="mb-3 w-full rounded-xl bg-sunken px-3 py-2.5 text-left">
             <div role="radiogroup" aria-label="Bitcoin address type" className="flex gap-2">
@@ -606,7 +608,7 @@ export function ReceiveSheet({
           </div>
         ) : (
           <>
-            <div className="relative mb-4 h-56 w-56 rounded-3xl bg-white p-3 shadow-sm ring-1 ring-line">
+            <div className="relative mb-4 aspect-square w-44 max-w-full sm:w-52 rounded-3xl bg-white p-3 shadow-sm ring-1 ring-line">
               {address && qr && qr.address === address ? (
                 <motion.img
                   initial={{ opacity: 0, scale: 0.96 }}
@@ -620,18 +622,23 @@ export function ReceiveSheet({
                 <Skeleton className="h-full w-full" />
               )}
             </div>
-            <div className="mb-3 flex w-full items-center gap-1 rounded-2xl bg-sunken px-4 py-3 text-left">
+            <div className="mb-3 w-full rounded-2xl bg-sunken px-4 py-3 text-left">
+              <p className="mb-1 text-xs font-semibold text-muted">Receiving address</p>
               {address ? (
-                <>
-                  <ChunkedAddress address={address} className="min-w-0 flex-1" />
-                  <CopyButton value={address} />
-                </>
+                <ChunkedAddress address={address} className="block min-w-0" />
               ) : (
                 <Skeleton className="h-6 w-full" />
               )}
             </div>
+            {address && <CopyButton key={address} value={address} showLabel className="chamelo-primary mb-4 w-full" />}
           </>
         )}
+        <details className="mb-3 text-xs text-subtle">
+          <summary className="cursor-pointer">Technical account details</summary>
+          <p className="mt-2">
+            Derivation path <span className="font-mono">{path}</span>
+          </p>
+        </details>
         <p className="mb-4 rounded-xl bg-warning-soft px-3 py-2 text-[13px] text-ink">
           {address ? (
             <>

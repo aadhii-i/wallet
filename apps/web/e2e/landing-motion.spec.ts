@@ -73,7 +73,7 @@ async function open(page: Page) {
   await page.goto('/onboarding');
   await expect(
     page.getByRole('heading', {
-      name: 'A multi-chain wallet. Built to adapt.',
+      name: 'One wallet. Many ways to share.',
       exact: true,
     }),
   ).toBeVisible();
