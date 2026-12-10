@@ -41,7 +41,7 @@ func TestUpgradeDealerKeyToDKG(t *testing.T) {
 	const addr = "0x00000000000000000000000000000000000000aa"
 	if _, err := e.st.SharedWallets().PutAccountKey(ctx, &store.AccountKey{AccountID: acct.ID, WalletID: wid, KeygenID: active.KG.ID,
 		DerivationIndex: acct.DerivationIndex, PublicKey: fakePublicKey(t), PublicKeyHash: make([]byte, 32), Address: addr, CreatedAt: time.Now()},
-		store.AccountKeyAttestation{MemberID: e.me(owner, wid).ID, At: time.Now()}); err != nil {
+		store.AccountKeyAttestation{MemberID: e.me(owner, wid).ID, Signature: []byte("test attestation"), At: time.Now()}); err != nil {
 		t.Fatal(err)
 	}
 	wantErr(t, errOf(e.svc.StartKeyGenerationMode(ctx, owner.p, wid, store.KeygenModeDKG)), ErrUpgradeFundsCheck)
