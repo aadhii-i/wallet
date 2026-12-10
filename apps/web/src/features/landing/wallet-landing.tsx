@@ -2,8 +2,8 @@
 
 import { useRef, useState } from 'react';
 import Link from 'next/link';
+import { Plus_Jakarta_Sans, Space_Mono, Syne } from 'next/font/google';
 import {
-  ArrowDownLeft,
   ArrowRight,
   ArrowUpRight,
   Check,
@@ -11,15 +11,12 @@ import {
   CircleHelp,
   Globe2,
   KeyRound,
-  Layers3,
   Pause,
   Play,
   Menu,
   Moon,
-  ShieldCheck,
   Sun,
   Users,
-  Wallet,
   X,
 } from 'lucide-react';
 import { Logo } from '@/components/wallet/logo';
@@ -43,133 +40,14 @@ const networks = [
   'Bitcoin',
   'Hedera',
 ];
-const features = [
-  {
-    icon: KeyRound,
-    title: 'Your keys. Your control.',
-    text: 'Create and protect your individual wallet keys on your own device.',
-  },
-  {
-    icon: ArrowUpRight,
-    title: 'A clearer way to transact.',
-    text: 'See the network, recipient and fee before you approve a payment.',
-  },
-  {
-    icon: Users,
-    title: 'Yours, or yours together.',
-    text: 'Choose an individual wallet or approve payments with your group.',
-  },
-  {
-    icon: Layers3,
-    title: 'More chains. One place.',
-    text: 'Keep your accounts organised across six blockchain ecosystems.',
-  },
-];
-const previewActions = [
-  { icon: ArrowUpRight, label: 'Send' },
-  { icon: ArrowDownLeft, label: 'Receive' },
-  { icon: Users, label: 'Shared' },
-];
+const display = Syne({ subsets: ['latin'], variable: '--landing-display' });
+const body = Plus_Jakarta_Sans({ subsets: ['latin'], variable: '--landing-body' });
+const mono = Space_Mono({ subsets: ['latin'], weight: '400', variable: '--landing-mono' });
 
-/** Decorative illustration: never reads balances, accounts, or signing state. */
-function WalletPreview() {
-  return (
-    <figure
-      className={styles.visual}
-      aria-label="Illustration of Chamelo on a laptop and phone"
-    >
-      <div className={styles.visualGlow} data-hero-glow />
-      <div className={styles.laptop} aria-hidden="true" data-laptop-tilt>
-        {/* The mascot shares the laptop's transform, keeping its feet on the bezel. */}
-        <img
-          className={styles.mascot}
-          src="/images/chamelo-chameleon.png"
-          alt=""
-          width="2172"
-          height="724"
-          fetchPriority="high"
-        />
-        <div className={styles.laptopScreen}>
-          <aside className={styles.previewSidebar}>
-            <Logo size={25} />
-            <span className={styles.previewSelected}>
-              <Wallet size={14} /> Overview
-            </span>
-            <span>
-              <Layers3 size={14} /> Assets
-            </span>
-            <span>
-              <ArrowUpRight size={14} /> Send
-            </span>
-            <span>
-              <ArrowDownLeft size={14} /> Receive
-            </span>
-            <span>
-              <Users size={14} /> Shared wallets
-            </span>
-            <span>
-              <ShieldCheck size={14} /> Security
-            </span>
-          </aside>
-          <div className={styles.previewMain}>
-            <div className={styles.previewTop}>
-              <span>
-                <Wallet size={13} /> My wallet <ChevronDown size={12} />
-              </span>
-              <span className={styles.testnet}>Testnet</span>
-            </div>
-            <div className={styles.previewBalance}>
-              <span>Balance on Ethereum Sepolia</span>
-              <strong>0.00 ETH</strong>
-              <small>Individual Wallet</small>
-            </div>
-            <div className={styles.previewActions}>
-              {previewActions.map(({ icon: Icon, label }) => (
-                <span key={label}>
-                  <Icon size={21} />
-                  {label}
-                </span>
-              ))}
-            </div>
-            <div className={styles.previewAssets}>
-              <div>
-                Your accounts <span>View all →</span>
-              </div>
-              {['Ethereum', 'Bitcoin', 'Hedera'].map((name, index) => (
-                <div key={name}>
-                  <i className={styles[`coin${index}`]}>
-                    {['Ξ', '₿', 'ℏ'][index]}
-                  </i>
-                  <b>{name}</b>
-                  <span>Ready to explore</span>
-                </div>
-              ))}
-            </div>
-          </div>
-        </div>
-        <div className={styles.laptopBase} />
-      </div>
-      <div className={styles.phone} aria-hidden="true" data-phone-parallax>
-        <div className={styles.phoneNotch} />
-        <span className={styles.phoneTime}>9:41</span>
-        <Logo size={45} withText={false} />
-        <strong>Chamelo</strong>
-        <div className={styles.phoneRibbon} />
-        <p>
-          A wallet that
-          <br />
-          moves with you.
-        </p>
-        <span className={styles.phoneCta}>
-          Create wallet <ArrowRight size={12} />
-        </span>
-        <small>Import a wallet</small>
-        <div className={styles.phoneBar} />
-      </div>
-      <figcaption>Illustrative preview · No live balances</figcaption>
-    </figure>
-  );
-}
+const features = [
+  { icon: KeyRound, title: 'Individual wallet', text: 'Keep control of your keys and review the recipient, network, amount, and fee before signing.' },
+  { icon: Users, title: 'Shared wallet', text: 'See which payments need approval and track your group’s progress before a payment is signed.' },
+];
 
 /** Welcome appearance is isolated from wallet theme settings and custody logic. */
 export function WalletLanding({ preview = false }: { preview?: boolean }) {
@@ -190,7 +68,7 @@ export function WalletLanding({ preview = false }: { preview?: boolean }) {
         data-enhanced-motion={enhanced}
         data-motion-active={animate}
         data-compact-motion={animate && !enhanced}
-        className={`${styles.landing} ${light ? styles.light : ''}`}
+        className={`${display.variable} ${body.variable} ${mono.variable} ${styles.landing} ${light ? styles.light : ''}`}
       >
         <a href="#main-content" className={styles.skipLink}>
           Skip to content
@@ -285,20 +163,8 @@ export function WalletLanding({ preview = false }: { preview?: boolean }) {
             >
               <div className={styles.heroCopy} data-hero-copy>
                 <h1 id="hero-heading">
-                  {['One', 'wallet.'].map((word) => (
-                    <span key={word} data-hero-word>
-                      {word}{' '}
-                    </span>
-                  ))}
-                  <br />
-                  {['Many', 'ways', 'to'].map((word) => (
-                    <span key={word} data-hero-word>
-                      {word}{' '}
-                    </span>
-                  ))}
-                  <span className={styles.accent} data-hero-word>
-                    share.
-                  </span>
+                  <span data-hero-word>Your keys.</span>{' '}
+                  <span className={styles.accent} data-hero-word>Your call.</span>
                 </h1>
                 <p>
                   Manage assets across six blockchain ecosystems. Send from your
@@ -329,34 +195,7 @@ export function WalletLanding({ preview = false }: { preview?: boolean }) {
                   <Globe2 size={15} /> In your browser. On your phone or laptop.
                 </span>
               </div>
-              <WalletPreview />
-            </section>
-            <section
-              className={styles.values}
-              aria-label="Wallet highlights"
-              data-reveal
-            >
-              <div>
-                <ShieldCheck />
-                <p>
-                  <strong>Self-custodial</strong>
-                  <span>Your individual keys stay with you.</span>
-                </p>
-              </div>
-              <div>
-                <Layers3 />
-                <p>
-                  <strong>Multi-chain</strong>
-                  <span>Six ecosystems. One familiar wallet.</span>
-                </p>
-              </div>
-              <div>
-                <Users />
-                <p>
-                  <strong>Better together</strong>
-                  <span>Shared wallets with group approvals.</span>
-                </p>
-              </div>
+              <DashboardDemo enabled={animate} />
             </section>
             <section
               id="features"
@@ -364,6 +203,7 @@ export function WalletLanding({ preview = false }: { preview?: boolean }) {
               aria-label="Features"
               data-reveal
             >
+              <h2 className={styles.modeHeading}>Two ways to use Chamelo.</h2>
               {features.map(({ icon: Icon, title, text }) => (
                 <div key={title} data-reveal-item>
                   <TiltCard enabled={animate}>
@@ -371,14 +211,13 @@ export function WalletLanding({ preview = false }: { preview?: boolean }) {
                       className={`${motionStyles.featureFloat} ${animate ? motionStyles.floating : ''}`}
                     >
                       <Icon size={29} strokeWidth={1.6} />
-                      <h2>{title}</h2>
+                      <h3>{title}</h3>
                       <p>{text}</p>
                     </div>
                   </TiltCard>
                 </div>
               ))}
             </section>
-            <DashboardDemo enabled={animate} />
             <ThresholdStory />
             <section
               id="chains"

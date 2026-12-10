@@ -92,7 +92,7 @@ test.describe('onboarding → receive → send', () => {
     });
 
     await page.goto('/');
-    await expect(page.getByRole('heading', { name: 'One wallet. Many ways to share.' })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Your keys. Your call.' })).toBeVisible();
     await page.getByRole('link', { name: 'Create a new wallet' }).click();
 
     // Security explainer
