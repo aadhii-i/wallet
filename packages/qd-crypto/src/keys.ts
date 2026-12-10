@@ -47,8 +47,8 @@ export function assertThreshold(threshold: number, parties: number): void {
   }
 }
 
-/** Σ_m coeffs[m]·x^m over R_q^ℓ, for a small integer x (Horner). */
-function evalVecPoly(coeffs: PolyVec[], x: number): PolyVec {
+/** Σ_m coeffs[m]·x^m over R_q^ℓ, for a small integer x (Horner). Also used by the DKG (dkg.ts). */
+export function evalVecPoly(coeffs: PolyVec[], x: number): PolyVec {
   let acc: PolyVec = coeffs[coeffs.length - 1].map((p) => p.slice());
   for (let m = coeffs.length - 2; m >= 0; m--) {
     acc = acc.map((p, j) => {

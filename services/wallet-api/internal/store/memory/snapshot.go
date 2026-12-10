@@ -63,6 +63,7 @@ type sharedSnapshot struct {
 	Jobs         map[uuid.UUID]*store.SigningJob
 	Keygens      map[uuid.UUID]*store.KeyGeneration
 	KeygenParts  map[uuid.UUID][]*store.KeygenParticipant
+	DkgMessages  map[uuid.UUID][]*store.DkgMessage
 	AccountKeys  []*store.AccountKey // keyed by (AccountID, KeygenID) in memory
 	Sessions     map[uuid.UUID]*store.SigningSession
 	SessionMsgs  map[uuid.UUID][]*store.SigningMessage
@@ -111,7 +112,7 @@ func (s *Store) marshal() ([]byte, error) {
 		return sharedSnapshot{
 			Wallets: sh.wallets, Members: sh.members, Invitations: sh.invitations, Accounts: sh.accounts,
 			Proposals: sh.proposals, Votes: sh.votes, Nonces: sh.nonces, Jobs: sh.jobs, Keygens: sh.keygens,
-			KeygenParts: sh.keygenParts, AccountKeys: keys, Sessions: sh.sessions, SessionMsgs: sh.sessionMsgs,
+			KeygenParts: sh.keygenParts, DkgMessages: sh.dkgMessages, AccountKeys: keys, Sessions: sh.sessions, SessionMsgs: sh.sessionMsgs,
 			Sids: sh.sids, Executions: sh.executions, GasTransfers: sh.gasTransfers, DeviceKeys: sh.deviceKeys,
 		}
 	}()))
@@ -217,6 +218,9 @@ func (s *Store) Load(path string) (bool, error) {
 		}
 		if in.KeygenParts != nil {
 			sh.keygenParts = in.KeygenParts
+		}
+		if in.DkgMessages != nil {
+			sh.dkgMessages = in.DkgMessages
 		}
 		for _, k := range in.AccountKeys {
 			sh.accountKeys[[2]uuid.UUID{k.AccountID, k.KeygenID}] = k

@@ -83,7 +83,7 @@ func load(t *testing.T, name string) *parsed {
 }
 
 func TestKnownAnswerCombineAndVerify(t *testing.T) {
-	for _, name := range []string{"transcript_2of3.json", "transcript_3of5.json"} {
+	for _, name := range []string{"transcript_2of3.json", "transcript_3of5.json", "transcript_dkg_2of3.json", "transcript_dkg_3of5.json"} {
 		t.Run(name, func(t *testing.T) {
 			p := load(t, name)
 			if !ValidAct(p.req.Act, p.tr.Threshold, p.tr.Parties) {

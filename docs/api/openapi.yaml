@@ -1642,10 +1642,26 @@ paths:
       tags: [shared-wallets]
       operationId: startKeyGeneration
       description: |
-        Owner only, from their bound device, which becomes the trusted dealer. Freezes the active participants (party
-        indices 1..N in join order), T = ceil(N × policy) and the membership version. Any join or revocation fails it.
-        Errors: FORBIDDEN, WRONG_DEVICE, KEYGEN_IN_PROGRESS, KEY_ALREADY_INITIALIZED.
+        Owner only, from their bound device. Freezes the active participants (party indices 1..N in join order),
+        T = ceil(N × policy) and the membership version. Any join or revocation fails it.
+        Mode `dealer` (default, no body): the owner's device is the trusted dealer (ADR 0018).
+        Mode `dkg` (ADR 0027): every participant contributes; nobody deals. Needs ENABLE_DKG on the server.
+        Mode `dkg` may also replace an active dealer-made key (`replacesKeygenId` is set). The old key stays the
+        wallet's key until the new one completes; then open payment requests are superseded and the accounts get new
+        addresses. Refused while native custody exists, a payment request is open, or any account of the active key
+        holds ETH on a chain the server can read.
+        Errors: FORBIDDEN, WRONG_DEVICE, KEYGEN_IN_PROGRESS, KEY_ALREADY_INITIALIZED, DKG_DISABLED, KEY_ALREADY_DKG,
+        OPEN_PAYMENT_REQUESTS, ACCOUNTS_HAVE_FUNDS, FUNDS_CHECK_UNAVAILABLE, NATIVE_MIGRATION_REQUIRED.
       security: [{ cookieAuth: [] }, { bearerAuth: [] }]
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                mode: { type: string, enum: [dealer, dkg], default: dealer }
       responses:
         "201": { description: Created, content: { application/json: { schema: { $ref: "#/components/schemas/KeyGeneration" } } } }
         "403": { $ref: "#/components/responses/Problem" }
@@ -1828,6 +1844,76 @@ paths:
                 reason: { type: string, enum: [cancelled, decryption_failed, share_verification_failed] }
       responses:
         "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/KeyGeneration" } } } }
+        "403": { $ref: "#/components/responses/Problem" }
+        "409": { $ref: "#/components/responses/Problem" }
+  /v1/shared-wallets/{walletId}/key-generations/{keygenId}/dkg:
+    parameters:
+      - { name: walletId, in: path, required: true, schema: { type: string, format: uuid } }
+      - { name: keygenId, in: path, required: true, schema: { type: string, format: uuid } }
+    post:
+      tags: [shared-wallets]
+      operationId: submitDkgMessage
+      description: |
+        ADR 0027. One message of a distributed key generation from the caller's party, from its bound device, while
+        the ceremony is `dealing`. Rounds, in order: `commit_r` (32 B), `reveal_r` (32 B, checked against commit_r),
+        `envelope` (one per recipient `to`, X-Wing enc ‖ HPKE ct, only the recipient can read it), `commit_t` (32 B,
+        after this party's N envelopes), `reveal_t` (K·N·7 B, checked against commit_t), `combined` (fingerprint ‖
+        trial public key, with a device `signature` over QDWallet-DkgCombined|v1|…), then `trial1..3` for every
+        covering T-subset `setIndex` this party belongs to. When the last trial round arrives, the server combines
+        and verifies every trial signature; on success the ceremony moves to `awaiting_provisioning` and each party
+        acknowledges as usual. Retrying an identical message is accepted.
+        Errors: KEYGEN_WRONG_MODE, KEYGEN_NOT_OPEN, DKG_NOT_READY, DKG_DUPLICATE, DKG_COMMITMENT_MISMATCH,
+        KEYGEN_INCOMPLETE, SIGNATURE_INVALID, NOT_SELECTED_SIGNER, DKG_FAILED.
+      security: [{ cookieAuth: [] }, { bearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [kind, payload]
+              properties:
+                kind: { type: string, enum: [commit_r, reveal_r, envelope, commit_t, reveal_t, combined, trial1, trial2, trial3] }
+                to: { type: integer, minimum: 0, maximum: 64, description: "Recipient party (kind envelope only)." }
+                setIndex: { type: integer, minimum: 0, description: "Trial set (kinds trial1..3 only)." }
+                payload: { type: string, description: base64url }
+                signature: { type: string, description: "Device signature, base64url (kind combined only)." }
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/KeyGeneration" } } } }
+        "400": { $ref: "#/components/responses/Problem" }
+        "403": { $ref: "#/components/responses/Problem" }
+        "409": { $ref: "#/components/responses/Problem" }
+  /v1/shared-wallets/{walletId}/key-generations/{keygenId}/dkg/{kind}:
+    parameters:
+      - { name: walletId, in: path, required: true, schema: { type: string, format: uuid } }
+      - { name: keygenId, in: path, required: true, schema: { type: string, format: uuid } }
+      - { name: kind, in: path, required: true, schema: { type: string, enum: [commit_r, reveal_r, envelope, commit_t, reveal_t, combined, trial1, trial2, trial3] } }
+    get:
+      tags: [shared-wallets]
+      operationId: listDkgMessages
+      description: ADR 0027. All messages of one kind, ordered by set, sender, recipient. For `envelope`, only those addressed to the caller (deleted when the ceremony ends).
+      security: [{ cookieAuth: [] }, { bearerAuth: [] }]
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [messages]
+                properties:
+                  messages:
+                    type: array
+                    items:
+                      type: object
+                      required: [kind, from, to, setIndex, payload]
+                      properties:
+                        kind: { type: string }
+                        from: { type: integer }
+                        to: { type: integer }
+                        setIndex: { type: integer }
+                        payload: { type: string, description: base64url }
         "403": { $ref: "#/components/responses/Problem" }
         "409": { $ref: "#/components/responses/Problem" }
   /v1/shared-wallets/{walletId}/native-inventory:
@@ -2334,6 +2420,8 @@ components:
         threshold: { type: integer }
         parties: { type: integer }
         membershipVersion: { type: integer }
+        mode: { type: string, enum: [dealer, dkg], description: "ADR 0018 trusted dealer or ADR 0027 distributed key generation." }
+        replacesKeygenId: { type: [string, "null"], format: uuid, description: "ADR 0027: the active key this ceremony replaces." }
         dealerParticipantId: { type: string, format: uuid }
         fingerprint: { type: [string, "null"], description: SHA3-256 master-key fingerprint (hex), set when envelopes are committed }
         keysRegistered: { type: integer }
@@ -2358,6 +2446,13 @@ components:
                   envelopeStaged: { type: boolean }
                   provisioned: { type: boolean }
             me: { type: [object, "null"], properties: { participantId: { type: string }, partyIndex: { type: integer } } }
+            dkg:
+              type: object
+              description: ADR 0027, mode dkg only.
+              properties:
+                phase: { type: string, enum: [keys, commit_r, reveal_r, contribute, reveal_t, combine, trial, done] }
+                counts: { type: object, additionalProperties: { type: integer } }
+                trialSets: { type: array, items: { type: array, items: { type: integer } } }
     SharedWallet:
       type: object
       properties:
@@ -2368,6 +2463,9 @@ components:
           type: object
           properties:
             status: { type: string, enum: [not_initialized, in_progress, awaiting_provisioning, initialized, failed, rekey_required] }
+            dkgAvailable: { type: boolean, description: "ADR 0027: the server allows mode dkg." }
+            activeKeyMode: { type: string, enum: [dealer, dkg], description: How the active key was made. }
+            upgrading: { type: boolean, description: "A DKG ceremony is replacing the active key." }
             generation: { $ref: "#/components/schemas/KeyGenerationSummary" }
             keyGenerationId: { type: string, format: uuid }
             fingerprint: { type: string }

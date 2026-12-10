@@ -147,6 +147,7 @@ type KeygenView struct {
 	KG    *store.KeyGeneration
 	Parts []*store.KeygenParticipant
 	Me    *store.KeygenParticipant // nil if the caller is not a party
+	Dkg   *DkgProgress             // mode dkg only
 }
 
 // KeyInitStatus is the honest, user-facing state of the wallet's Raccoon key.
@@ -215,6 +216,21 @@ func (s *Service) keygenFor(ctx context.Context, p *auth.Principal, walletID, ke
 // StartKeyGeneration: only the owner, from their bound device, may start it;
 // that device becomes the dealer.
 func (s *Service) StartKeyGeneration(ctx context.Context, p *auth.Principal, walletID uuid.UUID) (*KeygenView, error) {
+	return s.StartKeyGenerationMode(ctx, p, walletID, store.KeygenModeDealer)
+}
+
+// StartKeyGenerationMode starts a ceremony in mode dealer (the owner's device
+// deals) or dkg (every member contributes; ADR 0027, needs ENABLE_DKG).
+func (s *Service) StartKeyGenerationMode(ctx context.Context, p *auth.Principal, walletID uuid.UUID, mode store.KeygenMode) (*KeygenView, error) {
+	switch mode {
+	case store.KeygenModeDealer:
+	case store.KeygenModeDKG:
+		if !s.enableDKG {
+			return nil, ErrDkgDisabled
+		}
+	default:
+		return nil, fmt.Errorf("%w: mode must be dealer or dkg", ErrInvalid)
+	}
 	for attempt := 0; attempt < 3; attempt++ {
 		w, me, err := s.member(ctx, p, walletID)
 		if err != nil {
@@ -226,8 +242,17 @@ func (s *Service) StartKeyGeneration(ctx context.Context, p *auth.Principal, wal
 		if me.DeviceID != p.DeviceID {
 			return nil, ErrWrongDevice
 		}
+		// An active key can only be replaced by a DKG key (an upgrade, ADR 0027).
+		var replaces *uuid.UUID
 		if w.KeyStatus == store.KeyActive {
-			return nil, ErrAlreadyInitialized
+			if mode != store.KeygenModeDKG {
+				return nil, ErrAlreadyInitialized
+			}
+			if err := s.checkUpgrade(ctx, w); err != nil {
+				return nil, err
+			}
+			id := *w.KeyGenerationID
+			replaces = &id
 		}
 		members, err := s.store.SharedWallets().ListMembers(ctx, walletID)
 		if err != nil {
@@ -256,7 +281,7 @@ func (s *Service) StartKeyGeneration(ctx context.Context, p *auth.Principal, wal
 		now := s.now()
 		kg := &store.KeyGeneration{
 			ID: newID(), WalletID: walletID, MembershipVersion: w.MembershipVersion,
-			Threshold: snap.RequiredApprovals, Parties: snap.ParticipantCount, DealerMemberID: me.ID,
+			Threshold: snap.RequiredApprovals, Parties: snap.ParticipantCount, DealerMemberID: me.ID, Mode: mode, ReplacesKeygenID: replaces,
 			Status: store.KeygenCollectingKeys, CreatedAt: now, ExpiresAt: now.Add(keygenTTL),
 		}
 		parts := make([]*store.KeygenParticipant, len(active))
@@ -268,7 +293,8 @@ func (s *Service) StartKeyGeneration(ctx context.Context, p *auth.Principal, wal
 			continue
 		}
 		if errors.Is(err, store.ErrConflict) {
-			if cur, _ := s.store.SharedWallets().GetWallet(ctx, walletID); cur != nil && cur.KeyStatus == store.KeyActive {
+			if cur, _ := s.store.SharedWallets().GetWallet(ctx, walletID); cur != nil && cur.KeyStatus == store.KeyActive &&
+				(replaces == nil || cur.KeyGenerationID == nil || *cur.KeyGenerationID != *replaces) {
 				return nil, ErrAlreadyInitialized
 			}
 			return nil, ErrKeygenInProgress
@@ -278,9 +304,13 @@ func (s *Service) StartKeyGeneration(ctx context.Context, p *auth.Principal, wal
 		}
 		s.record(ctx, p.UserID, "shared_wallet.keygen.start", "shared_wallet", walletID.String(), map[string]any{
 			"keygen": kg.ID.String(), "threshold": kg.Threshold, "parties": kg.Parties, "membershipVersion": kg.MembershipVersion,
-			"dealer": me.ID.String(),
+			"dealer": me.ID.String(), "mode": string(mode), "replaces": uuidOrEmpty(replaces),
 		})
-		return viewOf(kg, parts, me), nil
+		v := viewOf(kg, parts, me)
+		if v.Dkg, err = s.dkgProgress(ctx, kg); err != nil {
+			return nil, err
+		}
+		return v, nil
 	}
 	return nil, ErrStale
 }
@@ -298,7 +328,11 @@ func (s *Service) CurrentKeyGeneration(ctx context.Context, p *auth.Principal, w
 	if kg == nil {
 		return nil, ErrNotFound
 	}
-	return viewOf(kg, parts, me), nil
+	v := viewOf(kg, parts, me)
+	if v.Dkg, err = s.dkgProgress(ctx, kg); err != nil {
+		return nil, err
+	}
+	return v, nil
 }
 
 func (s *Service) RegisterEncryptionKey(ctx context.Context, p *auth.Principal, walletID, keygenID uuid.UUID, keyB64, sigB64 string) (*KeygenView, error) {
@@ -333,7 +367,11 @@ func (s *Service) reload(ctx context.Context, keygenID uuid.UUID, me *store.Shar
 	if err != nil {
 		return nil, err
 	}
-	return viewOf(kg, parts, me), nil
+	v := viewOf(kg, parts, me)
+	if v.Dkg, err = s.dkgProgress(ctx, kg); err != nil {
+		return nil, err
+	}
+	return v, nil
 }
 
 func (s *Service) requireDealer(ctx context.Context, p *auth.Principal, walletID, keygenID uuid.UUID) (*store.SharedMember, *KeygenView, error) {
@@ -343,6 +381,9 @@ func (s *Service) requireDealer(ctx context.Context, p *auth.Principal, walletID
 	}
 	if v.KG.DealerMemberID != me.ID {
 		return nil, nil, ErrForbidden
+	}
+	if v.KG.Mode == store.KeygenModeDKG {
+		return nil, nil, ErrDkgWrongMode // nobody deals in a DKG ceremony
 	}
 	return me, v, nil
 }
@@ -489,4 +530,11 @@ func (s *Service) FailKeyGeneration(ctx context.Context, p *auth.Principal, wall
 	s.record(ctx, p.UserID, "shared_wallet.keygen.failed", "shared_wallet", walletID.String(),
 		map[string]any{"keygen": keygenID.String(), "participant": me.ID.String(), "reason": reason})
 	return s.reload(ctx, keygenID, me)
+}
+
+func uuidOrEmpty(id *uuid.UUID) string {
+	if id == nil {
+		return ""
+	}
+	return id.String()
 }

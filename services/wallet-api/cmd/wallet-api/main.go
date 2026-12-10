@@ -308,7 +308,8 @@ func run() error {
 	if hederaMainnetSvc != nil {
 		acctHandlers.SetHederaMainnetVerifier(hederaMainnetSvc)
 	}
-	sharedHandlers := sharedwallet.NewHandlers(sharedwallet.NewService(st)).WithOrigins(cfg.AllowedOrigins)
+	sharedSvc := sharedwallet.NewService(st).WithDKG(cfg.EnableDKG)
+	sharedHandlers := sharedwallet.NewHandlers(sharedSvc).WithOrigins(cfg.AllowedOrigins)
 
 	// --- Shared-wallet relayer: submits verified Raccoon signatures to QdAccount.
 	// Relayer keys are used only when shared wallets are enabled, and only for
@@ -368,6 +369,8 @@ func run() error {
 		relayer.LowBalanceWei[chainID] = n
 	}
 	sharedHandlers.SetRelayer(relayer)
+	// ADR 0027: replacing a key is refused while the old accounts hold funds.
+	sharedSvc.WithAccountFunds(relayer)
 	if cfg.EnableSharedWallets {
 		go relayer.Run(healthCtx)
 		// The gas monitor watches one address with a small call budget: it stays

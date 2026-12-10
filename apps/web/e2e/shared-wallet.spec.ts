@@ -196,6 +196,8 @@ test('five participants reach a 3-of-5 approval threshold, then provision a 3-of
   for (const page of all) await expect(keyCard(page).getByText('Status: Not initialized')).toBeVisible();
   await expect(keyCard(p2).getByText('Waiting for the owner to start security setup.')).toBeVisible();
   await expect(keyCard(p2).getByRole('button', { name: 'Start security setup' })).toHaveCount(0);
+  // This test covers the trusted-dealer flow; distributed key generation is the default (e2e/shared-dkg.spec.ts).
+  await keyCard(p1).getByLabel(/trusted dealer/).check();
   await keyCard(p1).getByRole('button', { name: 'Start security setup' }).click();
 
   // Each participant's own browser creates its receiving key (in the key worker) and registers it.

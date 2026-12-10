@@ -53,6 +53,7 @@ import {
   type KeygenFailReason,
   type MyEnvelope,
 } from './shared-keygen';
+import { dkgAckMessage, dkgCombinedMessage, type DkgKind, type DkgMessage } from './shared-dkg';
 import {
   accountKeyMessage,
   signAbortMessage,
@@ -867,8 +868,45 @@ export class ApiClient {
     return b64url(await this.opts.deviceKey.sign(new TextEncoder().encode(message)));
   }
 
-  startKeyGeneration(walletId: string) {
-    return this.json<KeyGeneration>('POST', this.keygenPath(walletId));
+  /** Mode "dkg" (ADR 0027) only where the server enables it; otherwise DKG_DISABLED. */
+  startKeyGeneration(walletId: string, mode: 'dealer' | 'dkg' = 'dealer') {
+    return mode === 'dealer'
+      ? this.json<KeyGeneration>('POST', this.keygenPath(walletId))
+      : this.json<KeyGeneration>('POST', this.keygenPath(walletId), { mode });
+  }
+
+  // ---------- distributed key generation (ADR 0027) ----------
+
+  async dkgMessages(walletId: string, keygenId: string, kind: DkgKind): Promise<DkgMessage[]> {
+    return (await this.json<{ messages: DkgMessage[] }>('GET', this.keygenPath(walletId, keygenId, `/dkg/${kind}`))).messages;
+  }
+
+  dkgSubmit(walletId: string, keygenId: string, m: { kind: DkgKind; to?: number; setIndex?: number; payload: Uint8Array; signature?: string }) {
+    return this.json<KeyGeneration>('POST', this.keygenPath(walletId, keygenId, '/dkg'), {
+      kind: m.kind, to: m.to ?? 0, setIndex: m.setIndex ?? 0, payload: toB64url(m.payload), signature: m.signature ?? '',
+    });
+  }
+
+  /** Publishes this device's result, signed with the device key over the envelopes it combined. */
+  async dkgSubmitCombined(walletId: string, kg: KeyGeneration, fingerprint: string, trialPublicKey: Uint8Array, incomingDigest: string) {
+    if (!kg.me) throw new KeygenRefusedError('This participant is not part of the key generation');
+    if (!/^[0-9a-f]{64}$/.test(fingerprint)) throw new KeygenRefusedError('Malformed fingerprint');
+    const fp = Uint8Array.from(fingerprint.match(/../g)!, (h) => parseInt(h, 16));
+    const payload = new Uint8Array(32 + trialPublicKey.length);
+    payload.set(fp);
+    payload.set(trialPublicKey, 32);
+    const message = await dkgCombinedMessage(kg, walletId, kg.me, fingerprint, trialPublicKey, incomingDigest);
+    return this.dkgSubmit(walletId, kg.id, { kind: 'combined', payload, signature: await this.deviceSign(message) });
+  }
+
+  /** The usual acknowledgement, over the digest of the envelopes this device combined. */
+  async acknowledgeDkgShare(walletId: string, kg: KeyGeneration, fingerprint: string, incomingDigest: string) {
+    if (!kg.me) throw new KeygenRefusedError('This participant is not part of the key generation');
+    if (kg.fingerprint !== fingerprint) throw new KeygenRefusedError('Fingerprint does not match the key generation');
+    return this.json<KeyGeneration>('POST', this.keygenPath(walletId, kg.id, '/acknowledge'), {
+      fingerprint,
+      signature: await this.deviceSign(dkgAckMessage(walletId, kg, fingerprint, incomingDigest)),
+    });
   }
   currentKeyGeneration(walletId: string) {
     return this.json<KeyGeneration>('GET', `${this.keygenPath(walletId)}/current`);

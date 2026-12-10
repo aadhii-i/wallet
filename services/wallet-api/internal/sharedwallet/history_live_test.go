@@ -57,7 +57,7 @@ func TestLiveSepoliaWalletHistoryEndpoint(t *testing.T) {
 	acct := he.account(he.wid, he.users[0], "Treasury")
 	kgID := *must(he.svc.GetWallet(ctx, he.users[0].p, he.wid)).Wallet.KeyGenerationID
 	if _, err := he.st.SharedWallets().PutAccountKey(ctx, &store.AccountKey{AccountID: acct.ID, WalletID: he.wid, KeygenID: kgID, DerivationIndex: acct.DerivationIndex,
-		PublicKey: fakePublicKey(t), PublicKeyHash: make([]byte, 32), Address: account, CreatedAt: time.Now()}, store.AccountKeyAttestation{MemberID: memberID(he, 0), At: time.Now()}); err != nil {
+		PublicKey: fakePublicKey(t), PublicKeyHash: make([]byte, 32), Address: account, CreatedAt: time.Now()}, store.AccountKeyAttestation{MemberID: memberID(he, 0), Signature: []byte("test attestation"), At: time.Now()}); err != nil {
 		t.Fatal(err)
 	}
 	ix := indexer.New(he.st, func(id int64) (indexer.Caller, bool) { return liveRPC{url}, id == sepolia }, nil)

@@ -12,6 +12,7 @@ import {
   NORM_BOUND,
   QdParty,
   dealerKeyGen,
+  simulateDkg,
   encodePublicKey,
   encodeSignature,
   expandACoefficients,
@@ -291,4 +292,21 @@ describe.skipIf(!HAVE_ANVIL)('QdRaccoonVerifier and QdAccount on Anvil', () => {
     const msg = toHex(new Uint8Array(32));
     await expect(onChainVerify(encodePublicKey(fresh.publicKey(0)), msg, new Uint8Array(19494))).rejects.toThrow(/MatrixNotReady/);
   });
+
+  // ADR 0027: a key from the distributed key generation is an ordinary key to the verifier.
+  it('accepts signatures from a DKG key (3-of-5, every party contributed)', async () => {
+    const dkg = simulateDkg(3, 5);
+    const pub = new QdParty(dkg[0]!).publicKey(derivationIndex);
+    const dkgSeedA = toHex(pub.seedA);
+    for (let first = 0; first < MATRIX_ENTRIES; first += MATRIX_ENTRIES_PER_TX) {
+      expect((await send(verifierAddress(), expandMatrixCalldata(dkgSeedA, first, MATRIX_ENTRIES_PER_TX))).status).toBe('success');
+    }
+    for (const act of [[1, 2, 3], [2, 4, 5]]) {
+      const msg = toHex(crypto.getRandomValues(new Uint8Array(32)));
+      const sig = signLocally(act.map((i) => new QdParty(dkg[i - 1]!)), { sid: sid(), act, derivationIndex, msg: fromHex(msg) });
+      expect(await onChainVerify(encodePublicKey(pub), msg, encodeSignature(sig))).toBe(true);
+      const other = toHex(crypto.getRandomValues(new Uint8Array(32)));
+      expect(await onChainVerify(encodePublicKey(pub), other, encodeSignature(sig))).toBe(false);
+    }
+  }, 300_000);
 });

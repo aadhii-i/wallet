@@ -26,6 +26,7 @@ type sharedStore struct {
 	jobs        map[uuid.UUID]*store.SigningJob // by proposal
 	keygens     map[uuid.UUID]*store.KeyGeneration
 	keygenParts map[uuid.UUID][]*store.KeygenParticipant // by keygen, ordered by party index
+	dkgMessages map[uuid.UUID][]*store.DkgMessage        // ADR 0027, by keygen
 	accountKeys map[[2]uuid.UUID]*store.AccountKey       // by (account, keygen)
 	sessions    map[uuid.UUID]*store.SigningSession
 	sessionMsgs map[uuid.UUID][]*store.SigningMessage
@@ -49,6 +50,7 @@ func newSharedStore() *sharedStore {
 		jobs:         map[uuid.UUID]*store.SigningJob{},
 		keygens:      map[uuid.UUID]*store.KeyGeneration{},
 		keygenParts:  map[uuid.UUID][]*store.KeygenParticipant{},
+		dkgMessages:  map[uuid.UUID][]*store.DkgMessage{},
 		accountKeys:  map[[2]uuid.UUID]*store.AccountKey{},
 		sessions:     map[uuid.UUID]*store.SigningSession{},
 		sessionMsgs:  map[uuid.UUID][]*store.SigningMessage{},
@@ -170,14 +172,19 @@ func (s *sharedStore) membershipChangedLocked(w *store.SharedWallet, now time.Ti
 			s.failKeygenLocked(kg, store.KeygenFailMembershipChanged, now)
 		}
 	}
-	// An open signing session was set up for the old membership's key.
+	s.supersedeOpenWorkLocked(w.ID, store.SigningFailMembershipChanged, now)
+}
+
+// supersedeOpenWorkLocked fails open signing sessions and supersedes open
+// proposals that have no verified signature yet.
+func (s *sharedStore) supersedeOpenWorkLocked(walletID uuid.UUID, reason string, now time.Time) {
 	for _, ss := range s.sessions {
-		if ss.WalletID == w.ID && ss.Status.Open() {
-			s.failSessionLocked(ss, store.SigningFailMembershipChanged, nil, now)
+		if ss.WalletID == walletID && ss.Status.Open() {
+			s.failSessionLocked(ss, reason, nil, now)
 		}
 	}
 	for _, p := range s.proposals {
-		if p.WalletID == w.ID && (p.Status == store.ProposalPending || p.Status == store.ProposalApproved) {
+		if p.WalletID == walletID && (p.Status == store.ProposalPending || p.Status == store.ProposalApproved) {
 			// A proposal that already has a verified signature is not
 			// superseded: its execution was fully authorised beforehand.
 			if s.signedLocked(p.ID) {
