@@ -69,8 +69,8 @@ export function BalanceHero({
   if (network.family === 'hedera' && !address) primary = 'Account setup needed';
   else if (loading)
     primary = (
-      <span role="status" className="flex flex-col items-center gap-2">
-        <Skeleton className="mx-auto h-12 w-48 rounded-xl" />
+      <span role="status" className="flex flex-col items-start gap-2">
+        <Skeleton className="h-12 w-48 rounded-xl" />
         <span className="text-sm font-normal text-muted">Loading balance...</span>
       </span>
     );
@@ -81,7 +81,7 @@ export function BalanceHero({
   else primary = `${formatDisplay(native?.balance ?? 0n, native?.asset.decimals ?? 18, 5)} ${nativeSymbol}`;
 
   return (
-    <section aria-label={`Balance on ${network.name}`} className="flex flex-col items-center py-6 text-center">
+    <section aria-label={`Balance on ${network.name}`} className="flex flex-col items-start pb-6 pt-7 text-left">
       <div className="mb-1 flex items-center gap-1 text-sm text-muted">
         <span>Balance on {network.name}</span>
         <button type="button" onClick={toggle} aria-label={hidden ? 'Show balances' : 'Hide balances'} className="inline-flex h-7 w-7 items-center justify-center rounded-full hover:bg-surface-hover">
@@ -93,7 +93,7 @@ export function BalanceHero({
           </motion.span>
         </button>
       </div>
-      <div className="tabular max-w-full break-words text-[clamp(1.75rem,7vw,2.5rem)] font-bold leading-tight tracking-tight" aria-live="polite">
+      <div className="tabular max-w-full break-words text-[clamp(1.75rem,7vw,3.4rem)] font-bold leading-tight tracking-tight" aria-live="polite">
         {primary}
       </div>
       {showFiat && !hidden && native && (
@@ -101,7 +101,7 @@ export function BalanceHero({
           {formatDisplay(native.balance ?? 0n, native.asset.decimals, 5)} {nativeSymbol}
         </div>
       )}
-      <div className="mt-2 flex flex-wrap items-center justify-center gap-1.5 text-[13px] text-muted">
+      <div className="mt-2 flex flex-wrap items-center gap-1.5 text-[13px] text-muted">
         <NetworkDot network={network} size={14} />
         <span>{network.name}</span>
         {chainError && <span className="text-danger">· {chainError.userTitle}</span>}
@@ -120,43 +120,26 @@ export function BalanceHero({
 
 export function ActionRow({ onReceive }: { onReceive: () => void }) {
   return (
-    <div className="mx-auto mb-6 grid w-full max-w-sm grid-cols-2 gap-3">
+    <div className="mb-6 grid w-full max-w-sm grid-cols-2 gap-3">
       <Action href="/send" icon={<ArrowUpRight size={22} />} label="Send" primary />
       <Action onClick={onReceive} icon={<ArrowDownLeft size={22} />} label="Receive" />
     </div>
   );
 }
 
-function Action({ href, onClick, icon, label, primary, soon }: { href?: string; onClick?: () => void; icon: React.ReactNode; label: string; primary?: boolean; soon?: boolean }) {
-  const circle = `flex h-12 w-12 items-center justify-center rounded-full transition-colors ${
-    soon ? 'bg-sunken text-subtle' : primary ? 'bg-primary text-on-primary group-hover:bg-primary-hover' : 'bg-primary-soft text-primary group-hover:brightness-95'
-  }`;
-  const inner = (
+function Action({ href, onClick, icon, label, primary }: { href?: string; onClick?: () => void; icon: React.ReactNode; label: string; primary?: boolean }) {
+  const className = 'flex min-h-12 min-w-0 items-center justify-center gap-2 rounded-xl px-3 text-sm font-semibold motion-safe:transition-colors';
+  const appearance = primary
+    ? 'chamelo-primary'
+    : 'border border-line-strong bg-surface text-ink hover:bg-surface-hover';
+  const content = (
     <>
-      <motion.span whileTap={soon ? undefined : { scale: 0.92 }} transition={t.instant} className={circle}>
-        {icon}
-      </motion.span>
-      <span className={`text-[13px] font-medium ${soon ? 'text-subtle' : ''}`}>{label}</span>
+      <span aria-hidden="true">{icon}</span>
+      {label}
     </>
   );
-  const cls = 'group flex flex-col items-center gap-1.5 rounded-2xl py-1 outline-none';
-  if (soon)
-    return (
-      <span className={`${cls} cursor-not-allowed`} title={`${label} is coming soon`} aria-disabled="true" role="button" tabIndex={0}>
-        {inner}
-      </span>
-    );
-  if (href)
-    return (
-      <Link href={href} className={cls}>
-        {inner}
-      </Link>
-    );
-  return (
-    <button type="button" onClick={onClick} className={cls}>
-      {inner}
-    </button>
-  );
+  if (href) return <Link href={href} className={`${className} ${appearance}`}>{content}</Link>;
+  return <motion.button type="button" onClick={onClick} whileTap={{ scale: 0.97 }} transition={t.fast} className={`${className} ${appearance}`}>{content}</motion.button>;
 }
 
 export function Tabs<T extends string>({ value, onChange, items }: { value: T; onChange: (v: T) => void; items: { value: T; label: string }[] }) {

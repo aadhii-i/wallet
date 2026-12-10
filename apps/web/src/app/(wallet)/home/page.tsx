@@ -28,7 +28,10 @@ export default function HomePage() {
 
   return (
     <>
-      <WalletHeader />
+      <div className="mb-5">
+        <h1 className="mb-3 text-2xl font-semibold tracking-tight sm:text-3xl">Overview</h1>
+        <WalletHeader />
+      </div>
       <AnimatePresence>
         {!backedUp && (
           <motion.div
@@ -64,46 +67,46 @@ export default function HomePage() {
           <Button onClick={() => setReceive(true)} className="shrink-0">Create or link account</Button>
         </section>
       )}
-      <div className="mt-5 grid items-start gap-6 lg:grid-cols-[minmax(0,1.15fr)_minmax(0,1fr)]">
-        <section className="min-w-0 rounded-3xl border border-line bg-surface px-4 sm:px-6">
-          <motion.div
-            key={`${account?.index}-${network.id}`}
-            initial={{ opacity: 0 }}
-            animate={{ opacity: 1 }}
-            transition={t.base}
-          >
-            <BalanceHero
-              valued={valued}
-              totalCents={totalCents}
+      <div className="mt-5 grid items-start gap-4 xl:grid-cols-[minmax(0,1.35fr)_minmax(0,1fr)] xl:gap-6">
+        <div className="grid min-w-0 gap-4 xl:gap-6">
+          <section className="wallet-balance-card min-w-0 rounded-3xl border border-line bg-surface px-5 sm:px-8">
+            <motion.div
+              key={`${account?.index}-${network.id}`}
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              transition={t.base}
+            >
+              <BalanceHero
+                valued={valued}
+                totalCents={totalCents}
+                loading={holdings.isLoading}
+                error={holdings.isError}
+                fetching={holdings.isFetching}
+                onRefresh={() => void holdings.refetch()}
+                network={network}
+                address={address}
+              />
+            </motion.div>
+            <ActionRow onReceive={() => setReceive(true)} />
+          </section>
+          <section className="min-w-0 rounded-3xl border border-line bg-surface p-4 sm:p-6">
+            <div className="mb-3 flex items-center justify-between gap-3">
+              <h2 className="font-semibold">Your assets</h2>
+              <Link href="/assets" className="text-sm font-semibold text-primary">
+                View all assets
+              </Link>
+            </div>
+            <p className="mb-2 text-xs text-muted">{network.name}</p>
+            <AssetList
+              valued={valued?.slice(0, 4)}
               loading={holdings.isLoading}
               error={holdings.isError}
-              fetching={holdings.isFetching}
-              onRefresh={() => void holdings.refetch()}
-              network={network}
-              address={address}
+              onRetry={() => void holdings.refetch()}
+              onSelect={(holding) => setAssetId(holding.asset.id)}
             />
-          </motion.div>
-          <ActionRow onReceive={() => setReceive(true)} />
-        </section>
+          </section>
+        </div>
         <section className="min-w-0 rounded-3xl border border-line bg-surface p-4 sm:p-6">
-          <div className="mb-3 flex items-center justify-between gap-3">
-            <h2 className="font-semibold">Your assets</h2>
-            <Link href="/assets" className="text-sm font-semibold text-primary">
-              View all assets
-            </Link>
-          </div>
-          <p className="mb-2 text-xs text-muted">
-            On {network.name}. Balances on other networks are separate.
-          </p>
-          <AssetList
-            valued={valued?.slice(0, 4)}
-            loading={holdings.isLoading}
-            error={holdings.isError}
-            onRetry={() => void holdings.refetch()}
-            onSelect={(holding) => setAssetId(holding.asset.id)}
-          />
-        </section>
-        <section className="min-w-0 rounded-3xl border border-line bg-surface p-4 sm:p-6 lg:col-span-2">
           <div className="mb-3 flex items-center justify-between gap-3">
             <h2 className="font-semibold">Recent activity</h2>
             <Link href="/activity" className="text-sm font-semibold text-primary">
