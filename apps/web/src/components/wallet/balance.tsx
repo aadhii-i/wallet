@@ -66,7 +66,7 @@ export function BalanceHero({
   const cents = useCountUp(showFiat ? Number(totalCents) : 0);
 
   let primary: React.ReactNode;
-  if (network.family === 'hedera' && !address) primary = 'Account setup needed';
+  if (network.family === 'hedera' && !address) primary = 'Balance unavailable until account confirmation';
   else if (loading)
     primary = (
       <span role="status" className="flex flex-col items-center gap-2">
@@ -77,6 +77,7 @@ export function BalanceHero({
   else if (error && !valued)
     primary = <span className="text-2xl font-semibold text-muted">{chainError?.code === 'CHAIN_MISMATCH' ? 'Wrong network' : `Unable to load ${network.shortName} balance`}</span>;
   else if (hidden) primary = <span aria-label="Balance hidden">••••••</span>;
+  else if (network.family === 'hedera' && native?.balance == null) primary = 'Balance unavailable';
   else if (showFiat) primary = formatUsdCents(BigInt(Math.round(cents)));
   else primary = `${formatDisplay(native?.balance ?? 0n, native?.asset.decimals ?? 18, 5)} ${nativeSymbol}`;
 

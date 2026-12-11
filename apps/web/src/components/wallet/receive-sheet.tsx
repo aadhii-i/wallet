@@ -1,10 +1,9 @@
 'use client';
 import type { HederaChain } from '@qd/blockchain';
 import { hederaMirror } from '@/lib/hedera-network';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { motion } from 'motion/react';
 import QRCode from 'qrcode';
-import Link from 'next/link';
 import { ExternalLink, Share2 } from 'lucide-react';
 import type { ApiClient } from '@qd/rpc';
 import { btcDerivationPath, evmDerivationPath, hederaDerivationPath } from '@qd/wallet-core';
@@ -14,21 +13,13 @@ import { vault } from '@/lib/vault-client';
 import { getApi } from '@/lib/api';
 import { validateHederaAccountId } from '@/lib/hedera-api';
 import {
-  createAndRegisterHederaAccount,
-  createStaleGuard,
   describeHederaError,
   findRemoteAccount,
   registerExistingHederaAccount,
-  type HederaCreateDeps,
   type HederaRegistrationDeps,
-  type StaleGuard,
 } from '@/lib/hedera-link';
-import {
-  buildAndSubmitHederaAccountCreate,
-  getHederaAccountBalance,
-  hederaAccountExplorerUrl,
-  verifyHederaAccountOwnership,
-} from '@/lib/hedera-transfer';
+import { verifyHederaAccountOwnership } from '@/lib/hedera-transfer';
+import { useHederaPersonalAccount } from '@/lib/use-hedera-personal-account';
 import { Button } from '../ui/button';
 import { ChunkedAddress, CopyButton, Identicon } from '../ui/identity';
 import { Sheet } from '../ui/sheet';
@@ -74,20 +65,22 @@ export function ReceiveSheet({
   const account = useSelectedAccount();
   const network = useNetwork();
   const hederaChain = network.family === 'hedera' ? network.hedera.chain : 'testnet';
-  const address = useAccountAddress();
+  const chainAddress = useAccountAddress();
+  const personal = useHederaPersonalAccount(network.family === 'hedera' ? hederaChain : undefined, account?.index);
+  const address = network.family === 'hedera' ? personal.linkedId ?? (personal.error ? undefined : personal.alias) : chainAddress;
   const bitcoin = useBitcoinReadiness(
     network.family === 'bitcoin' ? network.bitcoin.chain : undefined,
     open,
   );
   const hederaMainnet = network.family === 'hedera' && network.hedera.chain === 'mainnet';
   const mainnet = useHederaMainnetReadiness(
-    hederaMainnet ? address : undefined,
+    hederaMainnet ? personal.linkedId : undefined,
     account?.index,
     open,
   );
   const canReceive =
     (network.family !== 'bitcoin' || bitcoin.ready) &&
-    (!hederaMainnet || !address || mainnet.ready);
+    (!hederaMainnet || !personal.linkedId || mainnet.ready);
   const receivingAddress = canReceive ? address : undefined;
   const btcAddressType = useMeta((s) => s.btcAddressType);
   const setBtcAddressType = useMeta((s) => s.setBtcAddressType);
@@ -95,58 +88,7 @@ export function ReceiveSheet({
   const [qr, setQr] = useState<{ address: string; url: string } | null>(null);
   const [hederaInput, setHederaInput] = useState('');
   const [hederaRegistering, setHederaRegistering] = useState(false);
-  const [walletPubKey, setWalletPubKey] = useState<string | null>(null);
-  const [createPayerId, setCreatePayerId] = useState('');
-  const [createPayerKey, setCreatePayerKey] = useState('');
-  const [creatingAccount, setCreatingAccount] = useState(false);
-  const [createdAccount, setCreatedAccount] = useState<{
-    accountId: string;
-    transactionId: string;
-    hdIndex: number;
-    linked: boolean;
-  } | null>(null);
-  const [retryingRegistration, setRetryingRegistration] = useState(false);
-  const [accountBalance, setAccountBalance] = useState<{ tinybars: bigint; hbar: string } | null>(
-    null,
-  );
-  const [balanceLoading, setBalanceLoading] = useState(false);
-  const [creationReviewed, setCreationReviewed] = useState(false);
-  const [creationAcknowledged, setCreationAcknowledged] = useState(false);
-
   const isHedera = network.family === 'hedera';
-  const accountIndex = account?.index;
-
-  // One guard for all "show the public key" requests: a response for an older
-  // account selection must never overwrite the current one.
-  const pubKeyGuardRef = useRef<StaleGuard | null>(null);
-  if (pubKeyGuardRef.current === null) pubKeyGuardRef.current = createStaleGuard();
-
-  useEffect(() => {
-    setCreatePayerKey('');
-    setCreationReviewed(false);
-    setCreationAcknowledged(false);
-  }, [open, accountIndex, hederaChain]);
-
-  // Derive and show the wallet's Hedera public key when the sheet opens.
-  useEffect(() => {
-    const guard = pubKeyGuardRef.current!;
-    if (!open || !isHedera || accountIndex === undefined) {
-      guard.invalidate();
-      setWalletPubKey(null);
-      return;
-    }
-    const token = guard.begin();
-    setWalletPubKey(null);
-    void vault
-      .call('hederaPublicKey', { index: accountIndex })
-      .then((r) => {
-        if (guard.isCurrent(token)) setWalletPubKey(r.publicKey);
-      })
-      .catch(() => {
-        if (guard.isCurrent(token)) setWalletPubKey(null);
-      });
-    return () => guard.invalidate();
-  }, [open, isHedera, accountIndex]);
 
   useEffect(() => {
     setQr(null);
@@ -194,105 +136,8 @@ export function ReceiveSheet({
     }
   }
 
-  async function createHederaAccount() {
-    if (!account || !creationReviewed || !creationAcknowledged) return;
-    if (!validateHederaAccountId(createPayerId.trim())) return;
-    if (!createPayerKey.trim()) return;
-    // Resolve the index once; the key is derived fresh for this same index
-    // immediately before the transaction is submitted.
-    const hdIndex = account.index;
-    setCreatingAccount(true);
-    try {
-      const api = await getApi();
-      await api.ensureSession();
-      const walletApiId = useMeta.getState().walletApiId;
-      const deps: HederaCreateDeps = {
-        ...registrationDeps(api, walletApiId, hederaChain),
-        createOnChain: (args) =>
-          buildAndSubmitHederaAccountCreate({ ...args, network: hederaChain }),
-      };
-      const created = await createAndRegisterHederaAccount(
-        {
-          hdIndex,
-          payerAccountId: createPayerId.trim(),
-          payerPrivateKeyHex: createPayerKey.trim(),
-        },
-        deps,
-      );
-
-      setCreatedAccount({
-        accountId: created.newAccountId,
-        transactionId: created.transactionId,
-        hdIndex: created.hdIndex,
-        linked: created.linked,
-      });
-
-      if (created.linked) {
-        setHederaAccountId(created.hdIndex, created.newAccountId, hederaChain);
-        toast.success('Hedera account created and linked', created.newAccountId);
-        setCreatePayerId('');
-        void fetchAccountBalance(created.newAccountId);
-      } else {
-        // The account exists on-chain. Keep its ID for recovery;
-        // never submit another CREATE ACCOUNT automatically.
-        toast.error(
-          'Account created on-chain, but registration failed',
-          created.registrationError?.description ??
-            `Account ${created.newAccountId} was created. Retry registration below.`,
-        );
-      }
-    } catch (e) {
-      const info = describeHederaError(e, 'create');
-      toast.error(info.title, info.description);
-    } finally {
-      // Never let the payer private key persist in state, even on error.
-      setCreatePayerKey('');
-      setCreatingAccount(false);
-    }
-  }
-
-  async function retryRegistration() {
-    if (!createdAccount || createdAccount.linked) return;
-    const { accountId, hdIndex } = createdAccount;
-    setRetryingRegistration(true);
-    try {
-      const api = await getApi();
-      await api.ensureSession();
-      const walletApiId = useMeta.getState().walletApiId;
-      await registerExistingHederaAccount(
-        { hdIndex, accountId },
-        registrationDeps(api, walletApiId, hederaChain),
-      );
-      setHederaAccountId(hdIndex, accountId, hederaChain);
-      setCreatedAccount((prev) =>
-        prev && prev.accountId === accountId ? { ...prev, linked: true } : prev,
-      );
-      toast.success('Hedera account linked', accountId);
-      void fetchAccountBalance(accountId);
-    } catch (e) {
-      // Still unlinked; keep the created account ID and transaction ID.
-      const info = describeHederaError(e, 'register');
-      toast.error(info.title, info.description);
-    } finally {
-      setRetryingRegistration(false);
-    }
-  }
-
-  async function fetchAccountBalance(accountId: string) {
-    setBalanceLoading(true);
-    try {
-      const bal = await getHederaAccountBalance(accountId, hederaMirror(hederaChain));
-      setAccountBalance(bal);
-    } catch (e) {
-      const msg = e instanceof Error ? e.message : 'Balance lookup failed';
-      toast.error('Could not load balance', msg);
-    } finally {
-      setBalanceLoading(false);
-    }
-  }
-
   if (!account) return null;
-  if (hederaMainnet && address && !mainnet.ready)
+  if (hederaMainnet && personal.linkedId && !mainnet.ready)
     return (
       <Sheet open={open} onOpenChange={onOpenChange} title="Receive on Hedera Mainnet">
         <p role="status">
@@ -338,7 +183,7 @@ export function ReceiveSheet({
     <Sheet
       open={open}
       onOpenChange={onOpenChange}
-      dismissible={!creatingAccount && !hederaRegistering}
+      dismissible={!hederaRegistering}
       title={`Receive on ${network.name}`}
     >
       <div className="flex flex-col items-center text-center">
@@ -379,233 +224,35 @@ export function ReceiveSheet({
             </p>
           </div>
         )}
-        {/* Hedera: no address until account ID is registered */}
-        {isHedera && !address ? (
-          <div className="mb-4 w-full space-y-3">
-            <div className="rounded-2xl bg-sunken px-4 py-4 text-sm text-muted text-center space-y-1">
-              <p className="font-semibold text-ink">No Hedera Account ID linked</p>
-              <p>
-                Create or link a {hederaChain === 'mainnet' ? 'Mainnet' : 'Testnet'} account controlled by
-                this wallet before receiving HBAR. An unrelated existing Hedera account cannot be
-                linked.
-              </p>
-              <p>
-                We will check that the account’s public key matches this wallet. Never enter a
-                recovery phrase or private key in the account ID field.
-              </p>
-            </div>
-            <details
-              className="rounded-2xl border border-line px-4 py-4 text-left text-sm"
-              onToggle={(event) => {
-                if (!event.currentTarget.open) {
-                  setCreatePayerKey('');
-                  setCreationReviewed(false);
-                  setCreationAcknowledged(false);
-                }
-              }}
-            >
-              <summary className="cursor-pointer font-medium">
-                Create a new Hedera account
-              </summary>
-              <p className="my-3 text-muted">
-                This option needs the private key of another funded account. Only use an account you
-                control. Its key authorizes the creation fee and any initial funding. Linking an
-                existing matching account below does not require a private key.
-              </p>
-              {!creationReviewed ? (
-                <div className="space-y-3">
-                  <label className="block">
-                    Payer account ID
-                    <input
-                      type="text"
-                      value={createPayerId}
-                      onChange={(event) => setCreatePayerId(event.target.value)}
-                      placeholder="Payer account ID (0.0.x)"
-                      className="mt-1 h-12 w-full rounded-xl border border-line bg-surface px-3 font-mono"
-                    />
-                  </label>
-                  <label className="block">
-                    Payer private key
-                    <input
-                      type="password"
-                      value={createPayerKey}
-                      onChange={(event) => setCreatePayerKey(event.target.value)}
-                      placeholder="Payer private key"
-                      autoComplete="off"
-                      className="mt-1 h-12 w-full rounded-xl border border-line bg-surface px-3 font-mono"
-                    />
-                  </label>
-                  <Button
-                    block
-                    disabled={
-                      !validateHederaAccountId(createPayerId.trim()) ||
-                      !createPayerKey.trim() ||
-                      !walletPubKey
-                    }
-                    onClick={() => setCreationReviewed(true)}
-                  >
-                    Review account creation
-                  </Button>
-                </div>
-              ) : (
-                <div className="space-y-3 rounded-xl bg-sunken p-3">
-                  <h3 className="font-semibold">Review account creation</h3>
-                  <p>Network: {network.name}</p>
-                  <p>
-                    Payer: <span className="font-mono">{createPayerId.trim()}</span>
-                  </p>
-                  <p>New account: controlled by {account.name} in this wallet.</p>
-                  <p>
-                    Maximum creation fee: 1 HBAR.{' '}
-                    {hederaChain === 'mainnet'
-                      ? 'Real HBAR will be spent. Initial funding is zero; fund the new account separately after creation.'
-                      : 'The payer also supplies 10 test HBAR as initial funding.'}
-                  </p>
-                  <label className="flex items-start gap-2">
-                    <input
-                      type="checkbox"
-                      checked={creationAcknowledged}
-                      onChange={(event) => setCreationAcknowledged(event.target.checked)}
-                      className="mt-1 h-5 w-5 shrink-0"
-                    />
-                    I control this payer and approve the fee and initial funding shown above.
-                  </label>
-                  <div className="grid grid-cols-2 gap-2">
-                    <Button
-                      variant="secondary"
-                      disabled={creatingAccount}
-                      onClick={() => {
-                        setCreationReviewed(false);
-                        setCreationAcknowledged(false);
-                      }}
-                    >
-                      Edit
-                    </Button>
-                    <Button
-                      disabled={!creationAcknowledged}
-                      loading={creatingAccount}
-                      onClick={createHederaAccount}
-                    >
-                      Confirm creation
-                    </Button>
-                  </div>
-                </div>
-              )}
-            </details>
-            <h3 className="pt-2 text-left font-semibold">Link an existing account</h3>
-            {walletPubKey && (
-              <details className="rounded-2xl border border-line px-4 py-3 text-left text-sm">
-                <summary className="cursor-pointer font-medium">
-                  How to create a matching account
-                </summary>
-                <p className="my-3 text-muted">
-                  Give this public key to the service or person creating your Hedera account. A
-                  public key can be shared; your recovery phrase must remain private. After
-                  creation, enter the account ID below.
-                </p>
-                <p className="font-semibold">Your wallet&apos;s Hedera public key</p>
-                <div className="mt-2 flex items-center gap-2">
-                  <span className="min-w-0 flex-1 break-all font-mono text-xs">{walletPubKey}</span>
-                  <CopyButton value={walletPubKey} />
-                </div>
-              </details>
+        {isHedera && !personal.linkedId && (
+          <div className="mb-4 w-full rounded-2xl bg-sunken p-4 text-left text-sm" role="status">
+            {personal.error ? (
+              <>
+                <p>Unable to verify the {network.name} account. {personal.error.message}</p>
+                <Button variant="secondary" onClick={() => void personal.refresh()}>Retry account check</Button>
+              </>
+            ) : personal.state === 'active' ? (
+              <p>Account active · {personal.accountId}</p>
+            ) : personal.state === 'hollow' ? (
+              <p>Funding confirmed · {personal.accountId}. Your first successful outgoing payment completes account activation.</p>
+            ) : personal.state === 'awaiting-funding' ? (
+              <p>Awaiting funding. Send HBAR on {network.name} to this address to create your account. Detection may take a short time after the transfer confirms.</p>
+            ) : (
+              <p>{address ? 'Checking the network for initial funding…' : 'Preparing your Hedera receive address…'}</p>
             )}
-            <label htmlFor="hedera-link-id" className="block text-left text-sm font-medium">
-              Account ID
-            </label>
-            <input
-              type="text"
-              id="hedera-link-id"
-              value={hederaInput}
-              onChange={(e) => setHederaInput(e.target.value)}
-              placeholder="0.0.12345"
-              className="w-full rounded-2xl border border-line bg-surface px-4 py-3 font-mono text-sm outline-none focus:border-primary"
-            />
-            <Button
-              block
-              disabled={!validateHederaAccountId(hederaInput.trim()) || hederaRegistering}
-              loading={hederaRegistering}
-              onClick={registerHederaAccount}
-            >
-              Link account
-            </Button>
-            {network.faucetUrl && (
-              <p className="text-center text-xs text-muted">
-                Need a Testnet account?{' '}
-                <a
-                  href={network.faucetUrl}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="text-primary hover:underline inline-flex items-center gap-1"
-                >
-                  Get one free <ExternalLink size={11} />
-                </a>
-              </p>
-            )}
-
-            <div className="space-y-2">
-              {' '}
-              {createdAccount && createdAccount.hdIndex === account.index && (
-                <div className="space-y-2">
-                  <p
-                    className={`text-[12px] ${createdAccount.linked ? 'text-success' : 'text-ink'}`}
-                  >
-                    New account{' '}
-                    <a
-                      href={hederaAccountExplorerUrl(createdAccount.accountId, hederaChain)}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="font-mono underline hover:no-underline"
-                    >
-                      {createdAccount.accountId}
-                    </a>{' '}
-                    {createdAccount.linked
-                      ? 'created and linked.'
-                      : 'was created on-chain, but backend registration failed.'}
-                  </p>
-                  <p className="text-[11px] text-muted">
-                    Transaction ID:{' '}
-                    <span className="font-mono">{createdAccount.transactionId}</span>
-                  </p>
-                  {!createdAccount.linked && (
-                    <div className="rounded-xl border border-line bg-surface px-3 py-2 space-y-2">
-                      <p className="text-[11px] text-muted">
-                        The account exists on the selected network. Retry registration with the same
-                        account ID — no new account will be created.
-                      </p>
-                      <Button block loading={retryingRegistration} onClick={retryRegistration}>
-                        Retry registration
-                      </Button>
-                    </div>
-                  )}
-                  {createdAccount.linked && (
-                    <>
-                      {/* Balance */}
-                      <div className="flex items-center justify-between px-3 py-2 rounded-xl border border-line bg-surface">
-                        <span className="text-[12px] text-muted">HBAR balance</span>
-                        <span className="text-[12px] font-mono">
-                          {balanceLoading
-                            ? '…'
-                            : accountBalance
-                              ? `${accountBalance.hbar} HBAR`
-                              : '—'}
-                        </span>
-                      </div>
-                      <Link
-                        href="/send"
-                        onClick={() => onOpenChange(false)}
-                        className="text-sm font-semibold text-primary underline"
-                      >
-                        Review a HBAR transfer
-                      </Link>
-                    </>
-                  )}
-                </div>
-              )}
-            </div>
           </div>
-        ) : (
-          <>
+        )}
+        {isHedera && !personal.linkedId && !personal.accountId && (
+          <details className="mb-4 w-full rounded-xl border border-line p-4 text-left text-sm">
+            <summary className="cursor-pointer font-medium">Link an existing account</summary>
+            <label htmlFor="hedera-link-id" className="mt-3 block">Hedera Account ID</label>
+            <input id="hedera-link-id" value={hederaInput} onChange={(e) => setHederaInput(e.target.value)}
+              placeholder="0.0.12345" className="my-2 h-12 w-full rounded-xl border border-line px-3 font-mono" />
+            <Button block disabled={!validateHederaAccountId(hederaInput.trim()) || hederaRegistering}
+              loading={hederaRegistering} onClick={registerHederaAccount}>Verify and link</Button>
+          </details>
+        )}
+        <>
             <div className="relative mb-4 h-56 w-56 rounded-3xl bg-white p-3 shadow-sm ring-1 ring-line">
               {address && qr && qr.address === address ? (
                 <motion.img
@@ -630,8 +277,7 @@ export function ReceiveSheet({
                 <Skeleton className="h-6 w-full" />
               )}
             </div>
-          </>
-        )}
+        </>
         <p className="mb-4 rounded-xl bg-warning-soft px-3 py-2 text-[13px] text-ink">
           {address ? (
             <>
@@ -640,8 +286,7 @@ export function ReceiveSheet({
             </>
           ) : (
             <>
-              Do not send funds until a matching Hedera account is linked and its receiving details
-              are available.
+              Wait for a receiving address before sending funds.
             </>
           )}
         </p>
@@ -649,7 +294,7 @@ export function ReceiveSheet({
           <div className="mb-4 w-full rounded-xl bg-primary-soft px-3 py-2 text-left text-[13px] text-ink">
             <p className="mb-1 font-semibold">Need free test {network.nativeCurrency.symbol}?</p>
             <p>
-              Copy the address above, paste it into the{' '}
+              Open the{' '}
               <a
                 href={network.faucetUrl}
                 target="_blank"
@@ -658,8 +303,10 @@ export function ReceiveSheet({
               >
                 {network.shortName} faucet <ExternalLink size={12} />
               </a>{' '}
-              and request funds. Test funds have no real value. Your balance updates automatically
-              once they arrive.
+              and request funds. {isHedera && !personal.accountId
+                ? 'If the faucet requires a numeric account ID, first fund this address from another Hedera Testnet wallet.'
+                : 'Use the receiving details shown above.'}{' '}
+              Test funds have no real value.
             </p>
           </div>
         )}

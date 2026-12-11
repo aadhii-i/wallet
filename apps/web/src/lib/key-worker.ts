@@ -485,9 +485,6 @@ const handlers: { [K in VaultOp]: (args: VaultOps[K]['req']) => Promise<VaultOps
       if (!ACCOUNT_RE.test(payload.fromAccountId)) {
         throw new OpError('INVALID_PAYLOAD', 'Invalid fromAccountId');
       }
-      if (!ACCOUNT_RE.test(payload.toAccountId)) {
-        throw new OpError('INVALID_PAYLOAD', 'Invalid toAccountId');
-      }
       if (payload.fromAccountId === payload.toAccountId) {
         throw new OpError('INVALID_PAYLOAD', 'fromAccountId and toAccountId must differ');
       }
@@ -508,34 +505,8 @@ const handlers: { [K in VaultOp]: (args: VaultOps[K]['req']) => Promise<VaultOps
       return { kind: 'hedera-transfer' as const, signerKind: 'hd' as const, signedBytes };
     }
 
-    if (request.payload.kind === 'hedera-account-create') {
-      if (request.payload.walletHdIndex !== request.account.hdIndex) throw new OpError('INVALID_PAYLOAD','Hedera account index changed');
-      validatePersonalHederaPayload(request.payload, keyring.hederaPublicKey(request.account.hdIndex));
-      const { payload, confirmation, account } = request;
-      // Consume the confirmation token — binds signed bytes to what was reviewed.
-      confirmations.consume(confirmation, payload);
-      // Reconstruct the unsigned transaction from base64 bytes.
-      const txBytes = Uint8Array.from(Buffer.from(payload.transactionBytes, 'base64'));
-      const tx = Transaction.fromBytes(txBytes);
-      // Sign with the payer key (required) inside a scoped callback, then wipe all references.
-      let payerKey: PrivateKey | null = null;
-      try {
-        payerKey = PrivateKey.fromStringECDSA(payload.payerPrivateKeyHex);
-        payerKey.signTransaction(tx);
-      } finally {
-        // Zero out references — the payer key is never cached, returned, or logged.
-        payload.payerPrivateKeyHex = '';
-        payerKey = null;
-      }
-      // Optionally sign with the wallet's derived key (proof of intent; not
-      // required by the network). Derived key is wiped by the keyring callback.
-      keyring.withHederaPrivateKey(account.hdIndex, (walletPk) => {
-        const walletKey = PrivateKey.fromBytesECDSA(walletPk);
-        walletKey.signTransaction(tx);
-      });
-      const signedBytes = Buffer.from(tx.toBytes()).toString('base64');
-      return { kind: 'hedera-account-create' as const, signerKind: 'hd' as const, signedBytes };
-    }
+    if (request.payload.kind === 'hedera-account-create')
+      throw new OpError('INVALID_PAYLOAD', 'Fund the wallet’s Hedera receive alias to create its account');
 
     if (request.payload.kind !== 'btc-psbt') return hdSigner.sign(request);
     btcSigner.validate(request);

@@ -12,16 +12,19 @@ import { NetworkSheet, NetworkDot } from './network-sheet';
 import { ReceiveSheet } from './receive-sheet';
 import { t } from '../ui/motion';
 import { useHederaMainnetReadiness } from '@/lib/use-hedera-mainnet-readiness';
+import { useHederaPersonalAccount } from '@/lib/use-hedera-personal-account';
 import { useBitcoinReadiness } from '@/lib/use-bitcoin-readiness';
 
 export function WalletHeader() {
   const account = useSelectedAccount();
-  const address = useAccountAddress();
+  const chainAddress = useAccountAddress();
   const network = useNetwork();
+  const personal = useHederaPersonalAccount(network.family === 'hedera' ? network.hedera.chain : undefined, account?.index);
+  const address = network.family === 'hedera' ? personal.linkedId ?? (personal.error ? undefined : personal.alias) : chainAddress;
   const bitcoin = useBitcoinReadiness(network.family === 'bitcoin' ? network.bitcoin.chain : undefined);
   const hederaMainnet = network.family === 'hedera' && network.hedera.chain === 'mainnet';
-  const hedera = useHederaMainnetReadiness(hederaMainnet ? address : undefined, account?.index);
-  const canReceive = (network.family !== 'bitcoin' || bitcoin.ready) && (!hederaMainnet || hedera.ready);
+  const hedera = useHederaMainnetReadiness(hederaMainnet ? personal.linkedId : undefined, account?.index);
+  const canReceive = (network.family !== 'bitcoin' || bitcoin.ready) && (!hederaMainnet || !personal.linkedId || hedera.ready);
   const [sheet, setSheet] = useState<'account' | 'network' | 'receive' | null>(null);
   const [menu, setMenu] = useState(false);
   const router = useRouter();
@@ -61,7 +64,7 @@ export function WalletHeader() {
           </div>
         )}
         {network.family === 'bitcoin' && !canReceive && <span role="status" className="text-xs text-subtle">{bitcoin.isFetching ? 'Checking network…' : 'Bitcoin connection unavailable'}</span>}
-        {hederaMainnet && address && !hedera.ready && <span role="status" className="text-xs text-subtle">{hedera.isFetching ? 'Checking mainnet account…' : 'Mainnet account unavailable'}</span>}
+        {hederaMainnet && personal.linkedId && !hedera.ready && <span role="status" className="text-xs text-subtle">{hedera.isFetching ? 'Checking mainnet account…' : 'Mainnet account unavailable'}</span>}
       </div>
 
       <div className="relative flex w-[38%] justify-end">

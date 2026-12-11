@@ -10,6 +10,7 @@ import {
 import { proto } from '@hiero-ledger/proto';
 import { base64 } from '@scure/base';
 import { bytesToHex, type SigningPayload } from '@qd/wallet-core';
+import { hederaRecipientId } from './alias';
 
 type PersonalPayload = Extract<
   SigningPayload,
@@ -63,7 +64,7 @@ export function validatePersonalHederaPayload(
         Hbar.fromTinybars('-' + payload.amountTinybars),
       )
       .addHbarTransfer(
-        AccountId.fromString(payload.toAccountId),
+        hederaRecipientId(payload.toAccountId),
         Hbar.fromTinybars(payload.amountTinybars),
       )
       .setMaxTransactionFee(Hbar.fromTinybars('1000000'));

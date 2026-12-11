@@ -9,7 +9,7 @@ import { getAdapter, getBitcoinAdapter, getEvmAdapter, getHederaAdapter, registr
 import { getApi } from './api';
 import { filterEnabledNetworks, unmodelledNetworkIds } from './network-filter';
 import { useMeta, useSelectedAccount, useSession, type AccountMeta } from './store';
-import { readLinkedHederaAccount } from './hedera-link';
+import { useHederaPersonalAccount } from './use-hedera-personal-account';
 import { vault } from './vault-client';
 
 /** Networks wallet-api will proxy. Public endpoint, so it answers before unlock too. */
@@ -66,10 +66,8 @@ export function useAdapter(): BlockchainAdapter {
   const account = useSelectedAccount();
   const custom = useMeta((s) => s.customRpc[network.id]);
   const btcAddressType = useMeta((s) => s.btcAddressType);
-  const hederaAccountId = useMeta((s) =>
-    network.family === 'hedera'
-      ? readLinkedHederaAccount(s.hederaAccountIds, account?.index, network.hedera.chain)
-      : undefined,
+  const { accountId: hederaAccountId } = useHederaPersonalAccount(
+    network.family === 'hedera' ? network.hedera.chain : undefined, account?.index,
   );
   return useMemo(
     () => {
@@ -148,10 +146,8 @@ export function useAccountAddress(): string | undefined {
   const account = useSelectedAccount();
   const network = useNetwork();
   const btc = useBitcoinAddressForAccount(account?.index);
-  const hederaAccountId = useMeta((s) =>
-    network.family === 'hedera'
-      ? readLinkedHederaAccount(s.hederaAccountIds, account?.index, network.hedera.chain)
-      : undefined,
+  const { accountId: hederaAccountId } = useHederaPersonalAccount(
+    network.family === 'hedera' ? network.hedera.chain : undefined, account?.index,
   );
   if (network.family === 'bitcoin') return btc;
   if (network.family === 'hedera') return hederaAccountId;
@@ -236,8 +232,8 @@ export function useActivity(account: AccountMeta | undefined) {
   const apiOnline = useSession((s) => s.apiOnline);
   const bitcoin = network.family === 'bitcoin';
   const hedera = network.family === 'hedera';
-  const hederaAccountId = useMeta((s) =>
-    hedera ? readLinkedHederaAccount(s.hederaAccountIds, account?.index, network.hedera.chain) : undefined,
+  const { accountId: hederaAccountId } = useHederaPersonalAccount(
+    hedera ? network.hedera.chain : undefined, account?.index,
   );
   const scope = hedera ? hederaAccountId : bitcoin ? address : account?.apiId;
   const remote = useQuery({

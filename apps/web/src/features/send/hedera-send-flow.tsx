@@ -9,7 +9,8 @@ import { useQueryClient } from '@tanstack/react-query';
 import type { AccountMeta } from '@/lib/store';
 import { useMeta, useSelectedAccount, toast } from '@/lib/store';
 import { getApi } from '@/lib/api';
-import { createStaleGuard, describeHederaError, findRemoteAccount, readLinkedHederaAccount, type StaleGuard } from '@/lib/hedera-link';
+import { createStaleGuard, describeHederaError, findRemoteAccount, type StaleGuard } from '@/lib/hedera-link';
+import { useHederaPersonalAccount } from '@/lib/use-hedera-personal-account';
 import {
   buildAndSubmitHbarTransfer,
   getHederaAccountBalance,
@@ -66,8 +67,9 @@ export function HederaSendFlow({ chain = 'testnet' }: { chain?: HederaChain } = 
   const router = useRouter();
   const qc = useQueryClient();
   const account = useSelectedAccount();
-  const hederaAccountIds = useMeta((s) => s.hederaAccountIds);
-  const fromAccountId = readLinkedHederaAccount(hederaAccountIds, account?.index, chain) ?? null;
+  const personal = useHederaPersonalAccount(chain, account?.index);
+  const fromAccountId = personal.accountId ?? null;
+  const aliasAccount = !personal.linkedId;
 
   const [step, setStep] = useState<Step>('recipient');
   const [dir, setDir] = useState(1);
@@ -165,6 +167,7 @@ export function HederaSendFlow({ chain = 'testnet' }: { chain?: HederaChain } = 
         amountTinybars: check.tinybars,
         hdIndex: account.index,
         accountApiId,
+        ...(aliasAccount ? { aliasAccount: true } : {}),
       });
 
       if (!isSuccessfulHederaReceipt(status)) {
@@ -187,6 +190,7 @@ export function HederaSendFlow({ chain = 'testnet' }: { chain?: HederaChain } = 
         `${tinybarsToHbarDisplay(check.tinybars)} HBAR sent to ${toAccountId.trim()}`,
       );
       void qc.invalidateQueries({ queryKey: ['holdings'] });
+      if (aliasAccount) void qc.invalidateQueries({ queryKey: ['hedera-alias', chain] });
       // Mirror Node is eventually consistent: a confirmed transaction usually
       // takes 2–10 s to be indexed. Invalidating immediately would trigger a
       // refetch before the new entry is visible, returning the stale list and
@@ -212,6 +216,7 @@ export function HederaSendFlow({ chain = 'testnet' }: { chain?: HederaChain } = 
   }, [
     account,
     chain,
+    aliasAccount,
     fromAccountId,
     submitting,
     amountHbar,
@@ -236,10 +241,11 @@ export function HederaSendFlow({ chain = 'testnet' }: { chain?: HederaChain } = 
           </button>
         </div>
         <div className="flex flex-1 flex-col items-center justify-center text-center">
-          <h2 className="text-xl font-semibold">No Hedera account linked</h2>
+          <h2 className="text-xl font-semibold">
+            {personal.error ? 'Account check unavailable' : personal.state === 'awaiting-funding' ? 'Awaiting HBAR funding' : 'Checking Hedera account'}
+          </h2>
           <p className="mx-auto mt-2 max-w-sm text-sm text-muted">
-            This wallet account does not have a {network.name} account linked yet. Open
-            Receive on Home to create or link one, then return here to send HBAR.
+            {personal.error?.message ?? `Open Receive and fund your address on ${network.name}. Sending becomes available after Hedera confirms the account.`}
           </p>
           <div className="mt-6 w-full max-w-sm">
             <Button block size="lg" onClick={() => router.push('/home')}>
@@ -288,6 +294,7 @@ export function HederaSendFlow({ chain = 'testnet' }: { chain?: HederaChain } = 
       {/* Testnet warning badge */}
       <div className="mb-3 flex items-center justify-center">
         {chain === 'testnet' ? <span className="rounded bg-warning-soft px-2 py-0.5 text-[11px] font-semibold text-warning">Testnet</span> : <span className="text-sm font-semibold">Hedera Mainnet · real HBAR</span>}
+        {personal.state === 'hollow' && <p className="text-sm text-muted">Your first successful payment activates the account.</p>}
       </div>
 
       <AnimatePresence mode="wait" custom={dir} initial={false}>
@@ -378,7 +385,7 @@ function RecipientStep({
   return (
     <div className="flex flex-1 flex-col">
       <label htmlFor="hedera-recipient" className="mb-2 text-sm font-medium text-muted">
-        Recipient Account ID
+        Recipient Account ID or receive address
       </label>
       <div className={`flex items-start gap-2 rounded-2xl border bg-surface px-4 py-3 transition-colors focus-within:border-primary ${error ? 'border-danger' : 'border-line-strong'}`}>
         <input
