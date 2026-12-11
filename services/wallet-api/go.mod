@@ -1,12 +1,12 @@
 module github.com/qdwallet/wallet-api
 
-go 1.26.3
+go 1.26.12
 
 require (
 	github.com/bytemare/opaque v0.18.0
 	github.com/decred/dcrd/dcrec/secp256k1/v4 v4.0.1
 	github.com/ethereum/go-ethereum v1.17.6
-	github.com/go-chi/chi/v5 v5.4.0
+	github.com/go-chi/chi/v5 v5.5.0
 	github.com/golang-jwt/jwt/v5 v5.3.1
 	github.com/google/uuid v1.6.0
 	github.com/jackc/pgx/v5 v5.11.0

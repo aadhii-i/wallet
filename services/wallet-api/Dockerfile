@@ -1,7 +1,8 @@
 # syntax=docker/dockerfile:1
 
 # ---- build stage -----------------------------------------------------------
-FROM golang:1-bookworm AS build
+FROM golang:1.26.12-bookworm AS build
+ENV GOTOOLCHAIN=local
 WORKDIR /src
 
 COPY go.mod go.sum ./

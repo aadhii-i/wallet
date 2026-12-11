@@ -25,9 +25,12 @@ it('restores the same receive alias from the existing derivation and signs a sel
   recovered.withHederaPrivateKey(index, key => PrivateKey.fromBytesECDSA(key).signTransaction(tx));
   const [wrapper] = proto.TransactionList.decode(tx.toBytes()).transactionList;
   const signed = proto.SignedTransaction.decode(wrapper!.signedTransactionBytes!);
-  const [signature] = signed.sigMap!.sigPair;
-  expect(Buffer.from(signature!.pubKeyPrefix!).toString('hex')).toBe(publicKey);
-  expect(signature!.ECDSASecp256k1).toHaveLength(64);
+  const signaturePairs = signed.sigMap?.sigPair;
+  if (!signaturePairs) throw new Error('Expected a signature map');
+  const [signature] = signaturePairs;
+  if (!signature?.pubKeyPrefix) throw new Error('Expected a signature with a public key prefix');
+  expect(Buffer.from(signature.pubKeyPrefix).toString('hex')).toBe(publicKey);
+  expect(signature.ECDSASecp256k1).toHaveLength(64);
 });
 
 it('accepts a funded hollow account and its completed key and rejects unrelated or deleted identities', () => {
