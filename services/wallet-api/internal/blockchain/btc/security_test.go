@@ -55,6 +55,35 @@ func TestUTXOsRejectInvalidUpstreamData(t *testing.T) {
 	}
 }
 
+func TestOutspendBoundary(t *testing.T) {
+	f := newFakeEsplora(t)
+	router := newBTCRouter(NewHandlers(f.service(NetworkMainnet, 1, 500)))
+	path := "/tx/" + testTxID + "/outspend/"
+	for _, tc := range []struct {
+		body string
+		code int
+	}{
+		{`{"spent":false}`, 200},
+		{`{"spent":true,"txid":"` + testTxID + `","vin":0}`, 200},
+		{`{"spent":true}`, 503},
+		{`{"spent":false,"vin":0}`, 503},
+		{`{}`, 503},
+	} {
+		f.onText(path+"0", tc.body)
+		if rec := do(t, router, http.MethodGet, "/v1/btc/mainnet"+path+"0", ""); rec.Code != tc.code {
+			t.Fatalf("outspend %s: got %d", tc.body, rec.Code)
+		}
+	}
+	for _, index := range []string{"-1", "01", "4294967296"} {
+		if do(t, router, http.MethodGet, "/v1/btc/mainnet"+path+index, "").Code != 400 {
+			t.Fatal("invalid output index accepted")
+		}
+	}
+	if do(t, router, http.MethodGet, "/v1/btc/testnet4"+path+"0", "").Code != 404 {
+		t.Fatal("unconfigured network accepted")
+	}
+}
+
 func TestRawTransactionBoundary(t *testing.T) {
 	f := newFakeEsplora(t)
 	f.onText("/tx/"+testTxID+"/hex", "01020304")

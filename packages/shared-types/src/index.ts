@@ -215,7 +215,7 @@ export interface ApiHederaBalance {
 /**
  * A single activity entry from a Mirror Node CRYPTOTRANSFER transaction,
  * classified relative to the queried account. Mirrors the Go `HederaActivityItem`;
- * int64 amounts become JS numbers (tinybars fit losslessly in 2^53).
+ * Decimal strings preserve int64 amounts. Legacy numeric responses require safe integers.
  */
 export interface ApiHederaActivityItem {
   transactionId: string;

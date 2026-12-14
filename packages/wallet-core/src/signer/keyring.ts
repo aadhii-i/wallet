@@ -157,10 +157,12 @@ export class HDKeyring {
     assertIndex(index);
     if (index >= 10000) throw new Error('Shared Bitcoin derivation limit reached');
     const node = this.requireMaster().derive(`${btcSharedRootPath(context)}/${branch}/${index}`);
+    // @scure/bip32 returns a new copy on every privateKey read.
+    const child = node.privateKey;
     try {
-      if (!node.privateKey) throw new SignerError('LOCKED', 'Private key unavailable');
-      return fn(node.privateKey);
-    } finally { node.wipePrivateData(); }
+      if (!child) throw new SignerError('LOCKED', 'Private key unavailable');
+      return fn(child);
+    } finally { child?.fill(0); node.wipePrivateData(); }
   }
 
   /**

@@ -18,6 +18,8 @@ describe('amount', () => {
     expect(parseUnits('0.000001', 6)).toBe(1n);
     expect(parseUnits('.5', 2)).toBe(50n);
     expect(parseUnits('1,000', 0)).toBe(1000n);
+    expect(() => parseUnits('1,5', 6)).toThrow(AmountParseError);
+    expect(() => parseUnits('1.0,01', 6)).toThrow(AmountParseError);
     expect(parseUnits('0', 18)).toBe(0n);
   });
 

@@ -27,6 +27,7 @@ func newBTCRouter(h *Handlers) http.Handler {
 	r.Get("/v1/btc/{network}/address/{address}/history", h.GetHistory)
 	r.Get("/v1/btc/{network}/tx/{hash}", h.GetTransaction)
 	r.Get("/v1/btc/{network}/tx/{hash}/raw", h.GetRawTransaction)
+	r.Get("/v1/btc/{network}/tx/{hash}/outspend/{vout}", h.GetOutspend)
 	r.Post("/v1/btc/{network}/broadcast", h.Broadcast)
 	return r
 }
@@ -203,6 +204,36 @@ func TestUTXOsEmptyForUnknownAddress(t *testing.T) {
 // ---------------------------------------------------------------------------
 // History
 // ---------------------------------------------------------------------------
+
+func TestHistoryKeepsRowsAfterMempoolAndFilteredPages(t *testing.T) {
+	f := newFakeEsplora(t)
+	path := "/address/" + testMainnetAddr + "/txs"
+	confirmed := EsploraTx{TxID: testTxID, Status: EsploraTxStatus{Confirmed: true},
+		Vout: []EsploraVout{{ScriptpubkeyAddress: testMainnetAddr, Value: 1000}}}
+	pending := confirmed
+	pending.TxID = strings.Repeat("a", 64)
+	pending.Status.Confirmed = false
+	f.onJSON(path, []EsploraTx{pending, confirmed})
+	s := f.service(NetworkMainnet, 1, 500)
+	rows, next, err := s.History(t.Context(), testMainnetAddr, "", 1)
+	if err != nil || len(rows) != 1 || next == "" || rows[0].AssetID != "btc-mainnet:native" {
+		t.Fatalf("pending page: %v %v", rows, err)
+	}
+	rows, next, err = s.History(t.Context(), testMainnetAddr, next, 1)
+	if err != nil || next != "" || len(rows) != 1 || rows[0].Hash != testTxID {
+		t.Fatalf("confirmed page: %v %v", rows, err)
+	}
+	full := make([]EsploraTx, 25)
+	for i := range full {
+		full[i] = confirmed
+		full[i].Vin = []EsploraVin{{IsCoinbase: true}}
+	}
+	f.onJSON(path, full)
+	rows, next, err = s.History(t.Context(), testMainnetAddr, "", 25)
+	if err != nil || len(rows) != 0 || decodeCursor(next) != testTxID {
+		t.Fatal("filtered page lost its cursor")
+	}
+}
 
 func TestHistoryEndpointShape(t *testing.T) {
 	f := newFakeEsplora(t)

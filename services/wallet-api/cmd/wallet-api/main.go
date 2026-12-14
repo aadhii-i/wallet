@@ -446,7 +446,11 @@ func run() error {
 
 	// Public routes
 	r.Get("/healthz", func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusOK) })
-	r.Get("/readyz", func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusOK) })
+	var ping func(context.Context) error
+	if pgPool != nil {
+		ping = pgPool.Ping
+	}
+	r.Get("/readyz", readiness(ping))
 	r.Get("/v1/networks", evmHandlers.ListNetworks)
 	// Relayer diagnostics: chain id, RPC reachability, relayer address and
 	// balance, contract deployment. Public data only; never key material.
@@ -523,6 +527,7 @@ func run() error {
 			r.Get("/v1/btc/{network}/address/{address}/history", btcHandlers.GetHistory)
 			r.Get("/v1/btc/{network}/tx/{hash}", btcHandlers.GetTransaction)
 			r.Get("/v1/btc/{network}/tx/{hash}/raw", btcHandlers.GetRawTransaction)
+			r.Get("/v1/btc/{network}/tx/{hash}/outspend/{vout}", btcHandlers.GetOutspend)
 			r.Post("/v1/btc/{network}/broadcast", btcHandlers.Broadcast)
 
 			// Hedera: Mirror Node balance lookup.

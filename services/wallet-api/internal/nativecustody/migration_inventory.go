@@ -147,6 +147,27 @@ func (s *Coordinator) inventory(ctx context.Context, w *store.SharedWallet) ([]i
 			if err != nil {
 				return nil, nil, err
 			}
+			// Only a separate, device-signed disclosure can supply a private
+			// enrollment to the legacy migration verifier. Normal delivery never needs it.
+			disclosures := map[string]struct {
+				Enrollment Enrollment `json:"enrollment"`
+				PolicyID   string     `json:"policyId"`
+			}{}
+			if chain == "bitcoin" {
+				for _, msg := range messages {
+					if msg.Kind != "disclose" {
+						continue
+					}
+					member := byID[msg.From]
+					raw, err := base64.RawURLEncoding.DecodeString(msg.Payload)
+					d := disclosures[msg.From]
+					if member == nil || msg.Session != "enrollment" || !verifyRoomMessage(chain, w, accountID.String(), member, previousKeys(member), msg) ||
+						err != nil || json.Unmarshal(raw, &d) != nil || d.Enrollment.ParticipantID != msg.From || d.PolicyID == "" {
+						return nil, nil, invalid("invalid Bitcoin migration disclosure")
+					}
+					disclosures[msg.From] = d
+				}
+			}
 			entries := map[string]Enrollment{}
 			pinned := map[string]string{}
 			bindings := map[string]string{}
@@ -162,6 +183,23 @@ func (s *Coordinator) inventory(ctx context.Context, w *store.SharedWallet) ([]i
 				decoded, err := base64.RawURLEncoding.DecodeString(message.Payload)
 				if err != nil {
 					return nil, nil, invalid("invalid native public message")
+				}
+				var packet struct {
+					Version string `json:"v"`
+				}
+				if chain == "bitcoin" && json.Unmarshal(decoded, &packet) == nil && packet.Version == "btc-private-1" {
+					d, ok := disclosures[message.From]
+					if !ok {
+						return nil, nil, invalid("each participant must explicitly disclose their private policy for Bitcoin migration")
+					}
+					if message.Kind == "enrollment" {
+						entries[message.From] = d.Enrollment
+					} else if message.Kind == "policy" {
+						pinned[message.From] = d.PolicyID
+					} else {
+						return nil, nil, invalid("unexpected private migration message")
+					}
+					continue
 				}
 				switch message.Kind {
 				case "enrollment":

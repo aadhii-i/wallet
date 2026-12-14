@@ -131,6 +131,10 @@ type Recovery interface {
 	PutPolicyEscrow(ctx context.Context, e *PolicyEscrow) error
 	ListPolicyEscrows(ctx context.Context, userID uuid.UUID) ([]*PolicyEscrow, error)
 
+	// SetPasswordRecovery commits the record, bundle, method and invalidations together.
+	// A nil pair disables password recovery. The boolean reports a new method.
+	SetPasswordRecovery(context.Context, uuid.UUID, *OpaqueRecord, *RecoveryBundle, time.Time) (bool, error)
+
 	// PutOpaqueRecord creates or replaces the user's record. ErrConflict when
 	// the username belongs to another user.
 	PutOpaqueRecord(ctx context.Context, r *OpaqueRecord) error
@@ -148,9 +152,9 @@ type Recovery interface {
 	SetLock(ctx context.Context, username string, until time.Time) error
 	ResetAttempts(ctx context.Context, username string) error
 
-	CreateGrant(ctx context.Context, g *RecoveryGrant) error
-	// ClaimGrant marks an unused, unexpired grant used and returns it.
-	ClaimGrant(ctx context.Context, tokenHash []byte, now time.Time) (*RecoveryGrant, error)
+	CreateGrant(ctx context.Context, g *RecoveryGrant, expectedRecord []byte) error
+	// ClaimGrant marks an unused, unexpired grant used and returns its bundle in the same snapshot.
+	ClaimGrant(ctx context.Context, tokenHash []byte, now time.Time) (*RecoveryBundle, error)
 
 	PutBundle(ctx context.Context, b *RecoveryBundle) error
 	GetBundle(ctx context.Context, userID uuid.UUID) (*RecoveryBundle, error)

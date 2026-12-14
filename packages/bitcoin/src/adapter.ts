@@ -19,14 +19,15 @@ import {
 import type { SignatureResult, SigningPayload } from '@qd/wallet-core';
 import { bytesToHex } from '@qd/wallet-core';
 import { Transaction } from '@scure/btc-signer';
-import { base64 } from '@scure/base';
+import { base64, hex } from '@scure/base';
 import { checkBitcoinAddress } from './address';
 import { FEE_TARGETS, clampFeeRate, etaSeconds } from './fees';
 import { buildPsbt, describePsbt, extractSignedTx } from './psbt';
-import { selectCoins } from './utxo';
+import { selectCoins, spendableCoins } from './utxo';
 import type { BitcoinDataSource, BitcoinFeeParams, BitcoinUnsignedTx, BitcoinWalletScope, BtcUtxo } from './types';
 import { outpoint, validateUtxos, verifyPreviousOutput } from './validation';
-import { estimateVsize } from './fees';
+import { dustLimit, estimateVsize } from './fees';
+import { inspectPayment } from './payment';
 
 export interface BitcoinAdapterOptions {
   network: BitcoinNetwork;
@@ -49,6 +50,7 @@ export class BitcoinAdapter implements BlockchainAdapter<BitcoinUnsignedTx, Bitc
   private readonly wallet: BitcoinWalletScope | undefined;
 
   constructor(opts: BitcoinAdapterOptions) {
+    if (opts.dataSource.chain !== opts.network.bitcoin.chain) throw Error('Bitcoin data source network mismatch');
     this.network = opts.network;
     this.dataSource = opts.dataSource;
     this.addressType = opts.addressType ?? opts.network.bitcoin.defaultAddressType;
@@ -111,7 +113,6 @@ export class BitcoinAdapter implements BlockchainAdapter<BitcoinUnsignedTx, Bitc
   private async coins(from: string, spendable = true): Promise<BtcUtxo[]> {
     const addresses = this.wallet ? (await this.wallet.discover()).addresses : [{ address: from }];
     if (addresses[0]?.address !== from) throw new Error('Wallet account changed');
-    const unavailable = spendable && this.wallet ? await this.wallet.unavailable() : new Set<string>();
     const coins: BtcUtxo[] = [];
     for (const entry of addresses) {
       for (const coin of await this.dataSource.getUtxos(entry.address)) {
@@ -123,18 +124,31 @@ export class BitcoinAdapter implements BlockchainAdapter<BitcoinUnsignedTx, Bitc
       }
     }
     validateUtxos(coins);
+    const unavailable = spendable && this.wallet ? await this.wallet.unavailable() : new Set<string>();
     return coins.filter((c) => !unavailable.has(outpoint(c)));
   }
 
-  async maxAmount(from: string): Promise<bigint> {
-    const coins = (await this.coins(from)).filter(
-      (c) => c.confirmations > 0 && (!c.coinbase || c.confirmations >= 100),
-    );
-    if (!coins.length || coins.length > 200) throw new Error('No supported spendable coin set');
+  async balanceBreakdown(from: string) {
+    const coins = await this.coins(from, false);
+    const held = await this.wallet?.unavailable();
+    const totals = { total: 0n, reserved: 0n, pending: 0n, immature: 0n, confirmedFree: 0n };
+    for (const coin of coins) {
+      totals.total += coin.value;
+      if (held?.has(outpoint(coin))) totals.reserved += coin.value;
+      else if (!coin.confirmations) totals.pending += coin.value;
+      else if (coin.coinbase && coin.confirmations < 100) totals.immature += coin.value;
+      else totals.confirmedFree += coin.value;
+    }
+    return totals;
+  }
+
+  async maxAmount(from: string, recipientType: BitcoinAddressType | 'p2wsh' = 'p2tr'): Promise<bigint> {
     const rate = clampFeeRate((await this.dataSource.getFees()).aggressive);
+    const coins = spendableCoins(await this.coins(from), rate, this.addressType);
+    if (!coins.length) return 0n;
     const total = coins.reduce((n, c) => n + c.value, 0n);
-    const maximum = total - BigInt(Math.ceil(estimateVsize(coins.length, this.addressType, 1) * rate));
-    return maximum > 0n ? maximum : 0n;
+    const maximum = total - BigInt(Math.ceil(estimateVsize(coins.length, this.addressType, 1, recipientType) * rate));
+    return maximum >= dustLimit(recipientType) ? maximum : 0n;
   }
 
   /** Re-read spend status; raw previous bytes alone cannot prove unspentness. */
@@ -156,8 +170,8 @@ export class BitcoinAdapter implements BlockchainAdapter<BitcoinUnsignedTx, Bitc
     }
   }
 
-  async estimateFee(intent: TransferIntent): Promise<FeeQuote<BitcoinFeeParams>> {
-    if (intent.asset.kind !== 'native') {
+  private validateTransfer(intent: TransferIntent) {
+    if (intent.asset.kind !== 'native' || intent.asset.networkId !== this.network.id) {
       throw new WalletError({
         code: 'UNSUPPORTED',
         userTitle: 'Unsupported asset',
@@ -166,6 +180,11 @@ export class BitcoinAdapter implements BlockchainAdapter<BitcoinUnsignedTx, Bitc
         retryable: false,
       });
     }
+    if (!this.validateAddress(intent.to).valid) throw new Error('Invalid recipient network or address');
+  }
+
+  async estimateFee(intent: TransferIntent): Promise<FeeQuote<BitcoinFeeParams>> {
+    this.validateTransfer(intent);
     const [utxos, fees] = await Promise.all([this.coins(intent.from), this.dataSource.getFees()]);
     const rates: Record<FeeTier, number> = {
       low: fees.low,
@@ -197,6 +216,7 @@ export class BitcoinAdapter implements BlockchainAdapter<BitcoinUnsignedTx, Bitc
     intent: TransferIntent,
     fee: FeeOption & { params: BitcoinFeeParams },
   ): Promise<BitcoinUnsignedTx> {
+    this.validateTransfer(intent);
     const utxos = await this.coins(intent.from);
     const selection = selectCoins(
       utxos,
@@ -208,7 +228,6 @@ export class BitcoinAdapter implements BlockchainAdapter<BitcoinUnsignedTx, Bitc
     if (selection.fee > fee.maxFee) throw new Error('Bitcoin fee changed; request a fresh quote');
     if (!this.wallet || !this.dataSource.getRawTransaction)
       throw new Error('Recoverable change and previous transaction verification are required');
-    if (!this.validateAddress(intent.to).valid) throw new Error('Invalid recipient network or address');
     const previous = new Map<string, string>();
     for (const coin of selection.inputs) {
       if (!previous.has(coin.txid)) previous.set(coin.txid, await this.dataSource.getRawTransaction(coin.txid));
@@ -258,17 +277,20 @@ export class BitcoinAdapter implements BlockchainAdapter<BitcoinUnsignedTx, Bitc
     return { networkId: unsigned.networkId, raw: `0x${rawHex}`, hash: `0x${txid}` };
   }
 
-  async broadcastTransaction(signed: SignedTx): Promise<string> {
+  async broadcastTransaction(signed: SignedTx, guard?: () => void): Promise<string> {
+    if (signed.networkId !== this.network.id) throw new Error('Bitcoin network mismatch');
     const rawHex = strip0x(signed.raw);
     const expected = strip0x(signed.hash).toLowerCase();
-    const txid = await this.dataSource.broadcast(rawHex);
+    if (Transaction.fromRaw(hex.decode(rawHex)).id !== expected) throw new Error('Bitcoin signed transaction mismatch');
+    guard?.();
+    const txid = await this.dataSource.broadcast(rawHex, guard);
     if (txid.toLowerCase() !== expected) {
       throw new WalletError({
         code: 'BROADCAST_UNKNOWN',
         userTitle: 'Broadcast mismatch',
         userMessage: 'The network returned a different transaction id than the one we signed.',
         fundsMoved: 'unknown',
-        retryable: true,
+        retryable: false,
         technical: `expected ${expected} got ${txid}`,
       });
     }
@@ -277,25 +299,46 @@ export class BitcoinAdapter implements BlockchainAdapter<BitcoinUnsignedTx, Bitc
 
   async waitForFinal(
     hash: string,
-    opts: { timeoutMs?: number; signal?: AbortSignal } = {},
+    opts: { timeoutMs?: number; signal?: AbortSignal; raw?: string } = {},
   ): Promise<TxLookup & { confirmations: number }> {
     const timeoutMs = opts.timeoutMs ?? 30 * 60_000;
     const deadline = Date.now() + timeoutMs;
     for (;;) {
       if (opts.signal?.aborted) throw new DOMException('Aborted', 'AbortError');
       const tx = await this.dataSource.getTransaction(strip0x(hash));
+      if ((!tx || tx.status === 'replaced') && opts.raw && this.dataSource.getOutspend) {
+        const result = await inspectPayment(this.dataSource, {txid:strip0x(hash),raw:strip0x(opts.raw)});
+        if (result.state === 'replaced') return {hash,status:'replaced',confirmations:0};
+        if (result.state === 'conflict') throw new WalletError({
+          code: 'BROADCAST_UNKNOWN', userTitle: 'Conflicting Bitcoin spend',
+          userMessage: 'Another transaction spends a selected coin. Check saved payments before taking action.',
+          fundsMoved: 'unknown', retryable: false,
+        });
+      }
+      if (tx && strip0x(tx.hash).toLowerCase() !== strip0x(hash).toLowerCase()) {
+        throw new WalletError({
+          code: 'BROADCAST_UNKNOWN', userTitle: 'Transaction status unavailable',
+          userMessage: 'The service returned another transaction. Check Activity before retrying.',
+          fundsMoved: 'unknown', retryable: false,
+        });
+      }
       if (
         tx && tx.status === 'confirmed' && Number.isSafeInteger(tx.confirmations) &&
         tx.confirmations >= this.network.bitcoin.confirmationsForFinal
       ) return tx;
-      if (tx && (tx.status === 'failed' || tx.status === 'dropped' || tx.status === 'replaced')) return tx;
+      if (tx?.status === 'replaced') throw new WalletError({
+        code: 'BROADCAST_UNKNOWN', userTitle: 'Unverified Bitcoin conflict',
+        userMessage: 'Check saved payments for an independently matched spending input.',
+        fundsMoved: 'unknown', retryable: false,
+      });
+      if (tx && (tx.status === 'failed' || tx.status === 'dropped')) return tx;
       if (Date.now() >= deadline) {
         throw new WalletError({
           code: 'NETWORK_UNAVAILABLE',
           userTitle: 'Still confirming',
           userMessage: 'The transaction has not confirmed yet. It is safe to close this screen.',
-          fundsMoved: 'yes',
-          retryable: true,
+          fundsMoved: 'unknown',
+          retryable: false,
         });
       }
       await sleep(POLL_MS, opts.signal);

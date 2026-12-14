@@ -19,6 +19,7 @@ export interface BitcoinReview {
 export type SigningPayload =
   | { kind: 'hedera-shared'; policyId: string; message: string }
   | { kind: 'bitcoin-shared'; policyId: string; message: string }
+  | { kind: 'evm-typed-mail'; from: Hex; json: string }
   | {
       kind: 'evm-transaction';
       chainId: number;
@@ -47,6 +48,23 @@ export type SigningPayload =
       /** Unsigned PSBT, base64. */
       psbt: string;
       review?: BitcoinReview;
+    }
+  | {
+      kind: 'hedera-hts';
+      /** Absent for fungibles, null for collection association. */
+      nftSerial?: string | null;
+      network: 'testnet';
+      from: string;
+      token: string;
+      symbol: string;
+      decimals: number;
+      recipient: string | null;
+      amount: string;
+      automatic: boolean;
+      maxFee: string;
+      estimate: string;
+      transactionId: string;
+      transactionBytes: string;
     }
   | {
       /** Hedera native HBAR transfer. The KeyWorker signs the serialized bytes. */
@@ -104,7 +122,9 @@ export interface SigningRequest {
 export type SignatureResult =
   | { kind: 'evm-ecdsa'; signerKind: SignerKind; r: Hex; s: Hex; yParity: 0 | 1 }
   | { kind: 'evm-personal'; signerKind: SignerKind; signature: Hex }
+  | { kind: 'evm-typed-mail'; signerKind: SignerKind; signature: Hex }
   | { kind: 'btc-psbt'; signerKind: SignerKind; /** Signed PSBT, base64. */ psbt: string }
+  | { kind: 'hedera-hts'; signerKind: SignerKind; signedBytes: string }
   | { kind: 'hedera-transfer'; signerKind: SignerKind; /** Signed transaction bytes, base64. */ signedBytes: string }
   | { kind: 'hedera-account-create'; signerKind: SignerKind; /** Signed transaction bytes, base64. */ signedBytes: string };
 

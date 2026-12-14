@@ -43,13 +43,14 @@ export interface BitcoinDataSource {
   readonly chain: BitcoinChain;
   getTipHeight(): Promise<bigint>;
   getUtxos(address: string): Promise<BtcUtxo[]>;
+  getOutspend?(txid: string, vout: number): Promise<{ spent: false } | { spent: true; txid: string; vin: number }>;
   getRawTransaction?(txid: string): Promise<string>;
   isAddressUsed?(address: string): Promise<boolean>;
   getFees(): Promise<BtcFeeEstimates>;
   getTransaction(hash: string): Promise<(TxLookup & { confirmations: number }) | null>;
   getHistory(address: string, cursor?: string): Promise<Page<ActivityItem>>;
   getWalletHistory?(addresses: readonly string[], cursor?: string): Promise<Page<ActivityItem>>;
-  broadcast(rawHex: string): Promise<string>;
+  broadcast(rawHex: string, guard?: () => void): Promise<string>;
 }
 
 /** Fee parameters carried in `FeeQuote.options[tier].params`. */

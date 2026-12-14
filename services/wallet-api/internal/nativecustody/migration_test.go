@@ -386,6 +386,29 @@ func TestMigrationWireContractsAndRejectedMutations(t *testing.T) {
 		t.Fatal("coin snapshot not committed")
 	}
 }
+func TestMigrationVerifiesFreshReceiveIndex(t *testing.T) {
+	e := newMigrationEnv(t)
+	policy := e.entries[0].Policy
+	coin := e.wire.Bitcoin.Coin
+	coin.Branch, coin.Index = 0, 7
+	check := func() error { return e.c.validateCoins(testContext, policy, []MigrationCoin{coin}) }
+	if check() == nil {
+		t.Fatal("accepted legacy output under a different index")
+	}
+	_, script, err := policy.BitcoinOutput(0, 7)
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.btc.txs[coin.TxID].Vout[coin.Vout].Scriptpubkey = script
+	if err := check(); err != nil {
+		t.Fatal(err)
+	}
+	coin.Index = 10000
+	if check() == nil {
+		t.Fatal("accepted index beyond the shared recovery limit")
+	}
+}
+
 func TestMigrationNeedsEveryNominatedCoinAndExactHederaKey(t *testing.T) {
 	e := newMigrationEnv(t)
 	m := e.freeze(t, e.draft(t))
@@ -533,4 +556,47 @@ func TestMigrationDeviceAccessAndRepositoryCollision(t *testing.T) {
 	if _, err := e.c.Approve(testContext, e.actors[0], m.Manifest.ID, "source", signDevice(t, e.keys[1], ApprovalMessage(m, "source"))); err == nil {
 		t.Fatal("another device approved as member")
 	}
+}
+
+func TestPrivateBitcoinInventoryNeedsSignedDisclosures(t *testing.T) {
+	e := newMigrationEnv(t)
+	entry := e.entries[0]
+	c := entry.Policy.Context
+	wid := uuid.MustParse(c.WalletID)
+	w := e.st.wallets[wid]
+	rooms := e.c.bitcoinRooms.(migrationRooms)[c.WalletID]
+	var private, release []roomMessage
+	for i, member := range e.st.members[wid] {
+		for _, kind := range []string{"enrollment", "policy", "disclose"} {
+			var value any = map[string]any{"v": "btc-private-1"}
+			if kind == "disclose" {
+				value = map[string]any{"enrollment": entry.Policy.Members[i], "policyId": entry.PolicyID}
+			}
+			body, _ := json.Marshal(value)
+			payload := base64.RawURLEncoding.EncodeToString(body)
+			domain := []any{"QDWallet-BitcoinRelay/v1", c.WalletID, c.AccountID, c.KeygenID, int64(3), kind, "enrollment", fmt.Sprintf("%x", sha256.Sum256([]byte(payload)))}
+			msg := roomMessage{ID: uuid.NewString(), From: member.ID.String(), Kind: kind, Session: "enrollment", Payload: payload, Signature: signDevice(t, e.keys[i], domain)}
+			if kind == "disclose" {
+				release = append(release, msg)
+			} else {
+				private = append(private, msg)
+			}
+		}
+	}
+	check := func(disclosures []roomMessage, ok bool) {
+		t.Helper()
+		raw, _ := json.Marshal(append(private, disclosures...))
+		for k := range rooms {
+			rooms[k] = raw
+		}
+		_, _, err := e.c.inventory(testContext, w)
+		if (err == nil) != ok {
+			t.Fatalf("expected success %v, got %v", ok, err)
+		}
+	}
+	check(nil, false)
+	check(release[:2], false)
+	check(release, true)
+	release[0].Signature = release[1].Signature
+	check(release, false)
 }

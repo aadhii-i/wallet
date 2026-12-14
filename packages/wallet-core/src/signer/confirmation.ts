@@ -9,6 +9,9 @@ export const CONFIRMATION_TTL_MS = 5 * 60 * 1000;
 export function hashPayload(payload: SigningPayload): Hex {
   let canonical: string;
   switch (payload.kind) {
+    case 'evm-typed-mail':
+      canonical = JSON.stringify([payload.kind, payload.from, payload.json]);
+      break;
     case 'hedera-shared':
       canonical=JSON.stringify(['hedera-shared-v1',payload.policyId,payload.message]);
       break;
@@ -25,6 +28,12 @@ export function hashPayload(payload: SigningPayload): Hex {
       canonical = JSON.stringify(['btc-psbt-v2', payload.network, payload.addressType, payload.from, payload.psbt,
         payload.review ? [payload.review.recipient, payload.review.amount, payload.review.maxFee, payload.review.changeAddress,
           payload.review.changeIndex ?? null, payload.review.inputChanges] : null]);
+      break;
+    case 'hedera-hts':
+      canonical = JSON.stringify([payload.kind, payload.network, payload.from, payload.token,
+        payload.symbol, payload.decimals, payload.recipient, payload.amount, payload.automatic,
+        payload.maxFee, payload.estimate, payload.transactionId, payload.transactionBytes,
+        ...(payload.nftSerial === undefined ? [] : ['nft', payload.nftSerial])]);
       break;
     case 'hedera-transfer':
       canonical = `hedera-transfer|${payload.network ?? 'testnet'}|${payload.fromAccountId}|${payload.toAccountId}|${payload.amountTinybars}|${payload.transactionBytes}`;

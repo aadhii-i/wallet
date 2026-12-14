@@ -1,8 +1,13 @@
+import { inspectNft, nftCall, type NftRequest } from './nft';
 import {
   createPublicClient,
   decodeFunctionData,
   encodeFunctionData,
   erc20Abi,
+  parseAbi,
+  zeroAddress,
+  parseAbiItem,
+  parseEventLogs,
   getAddress,
   isAddress,
   keccak256,
@@ -44,6 +49,8 @@ export interface EvmUnsignedTx {
 export interface HistorySource {
   list(address: string, networkId: string, cursor?: string): Promise<Page<ActivityItem>>;
 }
+
+const erc165Abi = parseAbi(['function supportsInterface(bytes4 interfaceId) view returns (bool)']);
 
 export interface EvmAdapterOptions {
   network: EvmNetwork;
@@ -125,6 +132,7 @@ export class EvmAdapter implements BlockchainAdapter<EvmUnsignedTx, EvmFeeParams
   }
 
   async getTokenBalance(address: string, asset: Asset): Promise<bigint> {
+    if (asset.networkId !== this.network.id) throw new Error('Asset is on a different network');
     if (asset.kind === 'native') return this.getBalance(address);
     return this.client.readContract({
       address: asset.contract!,
@@ -208,12 +216,20 @@ export class EvmAdapter implements BlockchainAdapter<EvmUnsignedTx, EvmFeeParams
    * transaction of this exact size, so the limit has to exist before the quote.
    */
   async estimateFee(intent: TransferIntent): Promise<FeeQuote<EvmFeeParams>> {
-    const call = this.callFor(intent);
+    return this.quoteCall(intent, this.callFor(intent));
+  }
+
+  private async quoteCall(intent: TransferIntent, call: { to: Hex; value: bigint; data?: Hex }) {
     const gas = await this.estimateGas(intent, call);
     return feeStrategyFor(this.network).quote({ client: this.client, network: this.network, gas, call, now: this.now });
   }
 
   async buildTransaction(intent: TransferIntent, fee: FeeOption & { params: EvmFeeParams }): Promise<EvmUnsignedTx> {
+    return this.buildCall(intent, fee, this.callFor(intent));
+  }
+
+  private async buildCall(intent: TransferIntent, fee: FeeOption & { params: EvmFeeParams },
+    call: { to: Hex; value: bigint; data?: Hex }): Promise<EvmUnsignedTx> {
     const from = getAddress(intent.from);
     const { gas, maxFeePerGas, maxPriorityFeePerGas } = fee.params;
     if (gas < GAS_LIMIT_MIN || gas > GAS_LIMIT_MAX) {
@@ -242,7 +258,6 @@ export class EvmAdapter implements BlockchainAdapter<EvmUnsignedTx, EvmFeeParams
       }
     }
 
-    const call = this.callFor(intent);
     const tx = {
       type: 'eip1559' as const,
       chainId: this.network.chainId, // registry, never RPC (spec §11.4)
@@ -292,11 +307,19 @@ export class EvmAdapter implements BlockchainAdapter<EvmUnsignedTx, EvmFeeParams
 
   assembleSigned(unsigned: EvmUnsignedTx, sig: SignatureResult): SignedTx {
     if (sig.kind !== 'evm-ecdsa') throw new Error('Unexpected signature kind');
+    if (unsigned.networkId !== this.network.id || unsigned.tx.chainId !== this.network.chainId ||
+        serializeTransaction(unsigned.tx) !== unsigned.serializedUnsigned) throw new Error('Transaction changed after review');
     const raw = serializeTransaction(unsigned.tx, { r: sig.r, s: sig.s, yParity: sig.yParity });
     return { networkId: this.network.id, raw, hash: keccak256(raw) };
   }
 
-  async broadcastTransaction(signed: SignedTx): Promise<string> {
+  async broadcastTransaction(signed: SignedTx, beforeSubmit?: () => void): Promise<string> {
+    if (signed.networkId !== this.network.id) throw new Error('Signed transaction belongs to another network');
+    const parsed = parseTransaction(signed.raw);
+    if (parsed.chainId !== this.network.chainId || keccak256(signed.raw) !== signed.hash)
+      throw new Error('Signed bytes do not match network or transaction hash');
+    const sender = await recoverTransactionAddress({ serializedTransaction: signed.raw as never });
+    beforeSubmit?.();
     const hash = await this.client.sendRawTransaction({ serializedTransaction: signed.raw });
     if (hash.toLowerCase() !== signed.hash.toLowerCase()) {
       throw new WalletError({
@@ -308,9 +331,7 @@ export class EvmAdapter implements BlockchainAdapter<EvmUnsignedTx, EvmFeeParams
         technical: `expected ${signed.hash} got ${hash}`,
       });
     }
-    const parsed = parseTransaction(signed.raw);
     if (parsed.nonce !== undefined) {
-      const sender = await recoverTransactionAddress({ serializedTransaction: signed.raw as never });
       this.nonces.markUsed(this.network.chainId, sender, parsed.nonce);
     }
     return hash;
@@ -328,7 +349,117 @@ export class EvmAdapter implements BlockchainAdapter<EvmUnsignedTx, EvmFeeParams
     }
   }
 
+  /** Incoming event candidates only. A log never establishes token identity or ownership. */
+  async recentTokens(owner: Hex) {
+    const { blockNumber } = await this.getChainStatus();
+    const logs = await this.client.getLogs({
+      event: parseAbiItem('event Transfer(address indexed from, address indexed to, uint256 value)'),
+      args: { to: owner }, strict: true,
+      fromBlock: blockNumber > 1999n ? blockNumber - 1999n : 0n, toBlock: blockNumber,
+    });
+    const known = new Set(this.assets.map(asset => asset.contract?.toLowerCase()));
+    return [...new Set(logs.filter(log => !log.removed && log.topics.length === 3 &&
+      log.args.value > 0n && !known.has(log.address.toLowerCase())).map(log => getAddress(log.address)))].slice(-20);
+  }
+
+  async inspectToken(input: string, owner: Hex) {
+    if (!isAddress(input) || input === zeroAddress) throw new Error('Invalid token address');
+    await this.getChainStatus();
+    const address = getAddress(input);
+    if (!await this.client.getCode({ address })) throw new Error('Missing token code');
+    const nft = await Promise.all(['0x80ac58cd', '0xd9b67a26'].map(id =>
+      this.client.readContract({ address, abi: erc165Abi, functionName: 'supportsInterface',
+        args: [id as Hex] }).catch(() => false)));
+    if (nft.some(Boolean)) throw new Error('NFT contracts are unsupported');
+    const token = { address, abi: erc20Abi };
+    const [decimals, symbol, name, balance] = await Promise.all([
+      this.client.readContract({ ...token, functionName: 'decimals' }),
+      this.client.readContract({ ...token, functionName: 'symbol' }),
+      this.client.readContract({ ...token, functionName: 'name' }),
+      this.client.readContract({ ...token, functionName: 'balanceOf', args: [owner] }),
+    ]);
+    if (!/^[A-Za-z0-9._-]{1,16}$/.test(symbol) || !/^[ -~]{1,64}$/.test(name) ||
+        !name.trim() || decimals > 36) throw new Error('Unsupported token metadata');
+    const asset: Asset = { id: this.network.id + ':' + address.toLowerCase(), networkId: this.network.id,
+      contract: address, kind: 'erc20', verified: false, name, symbol, decimals };
+    return { asset, balance };
+  }
+
+  async allowance(asset: Asset, owner: Hex, spender: Hex) {
+    if (!asset.contract || asset.networkId !== this.network.id || !isAddress(spender) ||
+        spender === zeroAddress || !this.assets.some(token => token.id === asset.id &&
+          token.contract?.toLowerCase() === asset.contract?.toLowerCase())) throw new Error('Invalid allowance target');
+    await this.getChainStatus();
+    return this.client.readContract({ address: asset.contract, abi: erc20Abi,
+      functionName: 'allowance', args: [owner, spender] });
+  }
+
+  async prepareNft(request: NftRequest) {
+    await this.getChainStatus();
+    const info = await inspectNft(this.client, request);
+    const call = nftCall(info, request);
+    const simulation = await this.client.call({ ...call, account: info.owner });
+    if (simulation.data && simulation.data !== '0x') throw Error('Unexpected NFT simulation result');
+    const intent = {from:info.owner, to:info.collection, amount:0n, asset:this.assets[0]!};
+    const quote = await this.quoteCall(intent,call);
+    const fee = quote.options.market;
+    const unsigned = await this.buildCall(intent,fee,call);
+    const parsed = parseTransaction(unsigned.serializedUnsigned);
+    if (parsed.chainId!==this.network.chainId || parsed.value || parsed.data!==call.data ||
+        parsed.to?.toLowerCase()!==info.collection.toLowerCase() || unsigned.warnings.length ||
+        await this.getBalance(info.owner)<fee.maxFee) throw Error('Unsafe NFT request or insufficient fee balance');
+    return {info,unsigned,fee,quotedAt:quote.quotedAt};
+  }
+
+  async prepareApproval(asset: Asset, owner: Hex, spender: Hex, amount: bigint) {
+    const previous = await this.allowance(asset, owner, spender);
+    if (!asset.contract || amount < 0n || amount >= (1n << 256n) - 1n ||
+        previous === amount || (previous !== 0n && amount !== 0n)) throw new Error('Revoke before changing allowance');
+    const { asset: live, balance } = await this.inspectToken(asset.contract, owner);
+    if (live.decimals !== asset.decimals || amount > balance) throw new Error('Token precision or balance changed');
+    const data = encodeFunctionData({ abi: erc20Abi, functionName: 'approve', args: [spender, amount] });
+    const call = { to: asset.contract, data, value: 0n };
+    const simulation = await this.client.call({ ...call, account: owner });
+    if (simulation.data !== '0x' + '1'.padStart(64, '0')) throw new Error('Token did not confirm approval simulation');
+    const intent = { from: owner, to: spender, asset, amount };
+    const quote = await this.quoteCall(intent, call);
+    const fee = quote.options.market;
+    const unsigned = await this.buildCall(intent, fee, call);
+    const parsed = parseTransaction(unsigned.serializedUnsigned);
+    if (parsed.chainId !== this.network.chainId || parsed.data !== data || parsed.value ||
+        parsed.to?.toLowerCase() !== asset.contract.toLowerCase() || unsigned.warnings.length ||
+        await this.getBalance(owner) < fee.maxFee) throw new Error('Unsafe approval or insufficient gas balance');
+    return { unsigned, previous, fee, quotedAt: quote.quotedAt };
+  }
+
+  async simulateTokenTransfer(intent: TransferIntent) {
+    const call = this.callFor(intent);
+    if (!call.data) throw new Error('Expected token transfer');
+    const { data } = await this.client.call({ ...call, account: getAddress(intent.from) });
+    if (data === '0x' + '1'.padStart(64, '0')) return;
+    // Legacy Tether returns no data. Never extend this exception by symbol.
+    if ((!data || data === '0x') && this.network.id === 'eth-mainnet' &&
+        call.to.toLowerCase() === '0xdac17f958d2ee523a2206206994597c13d831ec7' &&
+        ((await this.client.getCode({ address: call.to }))?.length ?? 0) > 2) return;
+    throw new Error('Token did not confirm transfer simulation');
+  }
+
+  async hasTransferEvent(hash: string, intent: TransferIntent) {
+    const call = this.callFor(intent);
+    const receipt = await this.client.getTransactionReceipt({ hash: hash as Hex });
+    if (!call.data || receipt.status !== 'success' || receipt.transactionHash.toLowerCase() !== hash.toLowerCase()) return false;
+    return parseEventLogs({ abi: erc20Abi, eventName: 'Transfer', logs: receipt.logs }).some(log =>
+      log.address.toLowerCase() === call.to.toLowerCase() &&
+      log.args.from.toLowerCase() === intent.from.toLowerCase() &&
+      log.args.to.toLowerCase() === intent.to.toLowerCase() && log.args.value === intent.amount);
+  }
+
   private callFor(intent: TransferIntent): { to: Hex; value: bigint; data?: Hex } {
+    if (intent.amount <= 0n || intent.amount >= 1n << 256n) throw new Error('Invalid transfer amount');
+    if (!isAddress(intent.to, { strict: true })) throw new Error('Invalid recipient or checksum');
+    if (intent.asset.kind !== 'native' && (!intent.asset.contract || !isAddress(intent.asset.contract))) {
+      throw new Error('Invalid token contract');
+    }
     const to = getAddress(intent.to);
     if (intent.asset.networkId !== this.network.id) throw new Error('Asset is on a different network');
     if (intent.asset.kind === 'native') return { to, value: intent.amount };

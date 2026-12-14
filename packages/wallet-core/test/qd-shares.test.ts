@@ -256,6 +256,23 @@ describe('QdShareStore (encrypted at rest, separate Argon2id salt)', () => {
     await expectCode(store.shareBytes(WALLET), 'STORE_CORRUPT');
   });
 
+  it('keeps the original encrypted share usable across a failed vault commit and restart', async () => {
+    const kv = memoryKv();
+    const store = new QdShareStore(kv, opts);
+    await store.unlock(PW);
+    await store.putShare(info, shareBytes);
+    const original = structuredClone(kv.raw);
+    const next = 'another strong pass 42!';
+    await expect(store.rekey(next, async () => { throw Error('quota'); })).rejects.toThrow('quota');
+    expect(kv.raw).toEqual(original);
+    expect(await store.shareBytes(WALLET)).toEqual(shareBytes);
+    store.lock();
+    const reopened = new QdShareStore(kv, opts);
+    await expectCode(reopened.unlock(next), 'STORE_LOCKED');
+    await reopened.unlock(PW);
+    expect(await reopened.shareBytes(WALLET)).toEqual(shareBytes);
+  });
+
   it('keeps recipient keys per key generation and re-encrypts on password change', async () => {
     const kv = memoryKv();
     const store = new QdShareStore(kv, opts);

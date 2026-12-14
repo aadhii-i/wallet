@@ -48,7 +48,6 @@ const (
 	FreeFailures = 5
 	firstLockout = 15 * time.Minute
 	maxLockout   = 24 * time.Hour
-	maxBundle    = 4096
 )
 
 var (
@@ -276,32 +275,23 @@ func (p *Password) registerFinish(w http.ResponseWriter, r *http.Request) {
 	}
 	nonce, err1 := unb64(req.Bundle.Nonce)
 	ct, err2 := unb64(req.Bundle.Ciphertext)
-	if err1 != nil || err2 != nil || len(nonce) != 12 || len(ct) < 17 || len(ct) > maxBundle || req.Bundle.Version < 1 {
+	// v1 seals 16/20/24/28/32 bytes of BIP39 entropy plus a 16-byte GCM tag.
+	if err1 != nil || err2 != nil || len(nonce) != 12 || len(ct) < 32 || len(ct) > 48 || len(ct)%4 != 0 || req.Bundle.Version != 1 {
 		httpx.BadRequest(w, r, "INVALID_BODY", "bundle")
 		return
 	}
 	now := p.now()
 	ctx := r.Context()
-	if err := p.st.Recovery().PutOpaqueRecord(ctx, &store.OpaqueRecord{UserID: pr.UserID, Username: username, Record: rawRecord, CreatedAt: now, UpdatedAt: now}); err != nil {
+	created, err := p.st.Recovery().SetPasswordRecovery(ctx, pr.UserID,
+		&store.OpaqueRecord{UserID: pr.UserID, Username: username, Record: rawRecord, CreatedAt: now, UpdatedAt: now},
+		&store.RecoveryBundle{UserID: pr.UserID, Version: req.Bundle.Version, Nonce: nonce, Ciphertext: ct, UpdatedAt: now}, now)
+	if err != nil {
 		if errors.Is(err, store.ErrConflict) {
 			httpx.Conflict(w, r, "USERNAME_TAKEN", "This username is taken")
 			return
 		}
 		httpx.InternalError(w, r, "INTERNAL", "")
 		return
-	}
-	if err := p.st.Recovery().PutBundle(ctx, &store.RecoveryBundle{UserID: pr.UserID, Version: req.Bundle.Version, Nonce: nonce, Ciphertext: ct, UpdatedAt: now}); err != nil {
-		httpx.InternalError(w, r, "INTERNAL", "")
-		return
-	}
-	created := false
-	if !p.hasMethod(ctx, pr.UserID, store.RecoveryPassword) {
-		id := uuid.New()
-		if err := p.st.Recovery().CreateMethod(ctx, &store.RecoveryMethod{ID: id, UserID: pr.UserID, Kind: store.RecoveryPassword, VerifiedAt: &now, CreatedAt: now}); err != nil && !errors.Is(err, store.ErrConflict) {
-			httpx.InternalError(w, r, "INTERNAL", "")
-			return
-		}
-		created = true
 	}
 	_ = p.st.Recovery().ResetAttempts(ctx, username)
 	_ = security.RecordEvent(ctx, p.st.SecurityEvents(), pr.UserID, &pr.DeviceID, security.EventRecoveryMethodAdded, store.SeverityInfo, p.ipHash(r), map[string]any{"kind": "password", "changed": !created})
@@ -312,18 +302,11 @@ func (p *Password) registerFinish(w http.ResponseWriter, r *http.Request) {
 func (p *Password) disable(w http.ResponseWriter, r *http.Request) {
 	pr := auth.FromContext(r.Context())
 	ctx := r.Context()
-	methods, err := p.st.Recovery().ListMethods(ctx, pr.UserID)
+	_, err := p.st.Recovery().SetPasswordRecovery(ctx, pr.UserID, nil, nil, p.now())
 	if err != nil {
 		httpx.InternalError(w, r, "INTERNAL", "")
 		return
 	}
-	for _, m := range methods {
-		if m.Kind == store.RecoveryPassword && m.RevokedAt == nil {
-			_ = p.st.Recovery().RevokeMethod(ctx, pr.UserID, m.ID, p.now())
-		}
-	}
-	_ = p.st.Recovery().DeleteOpaqueRecord(ctx, pr.UserID)
-	_ = p.st.Recovery().DeleteBundle(ctx, pr.UserID)
 	_ = security.RecordEvent(ctx, p.st.SecurityEvents(), pr.UserID, &pr.DeviceID, security.EventRecoveryMethodRemoved, store.SeverityWarning, p.ipHash(r), map[string]any{"kind": "password"})
 	w.WriteHeader(http.StatusNoContent)
 }
@@ -415,9 +398,11 @@ func (p *Password) loginStart(w http.ResponseWriter, r *http.Request) {
 		httpx.BadRequest(w, r, "INVALID_BODY", "startLoginRequest")
 		return
 	}
+	var credential [sha256.Size]byte
 	var record *opaque.ClientRecord
 	var userID *uuid.UUID
 	if rec, err := p.st.Recovery().GetOpaqueRecordByUsername(ctx, username); err == nil && ok {
+		credential = sha256.Sum256(rec.Record)
 		reg, err := des.RegistrationRecord(rec.Record)
 		if err != nil {
 			httpx.InternalError(w, r, "INTERNAL", "")
@@ -441,7 +426,7 @@ func (p *Password) loginStart(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	loginID := uuid.New()
-	sealed, err := p.seal(loginID, username, out.ClientMAC)
+	sealed, err := p.seal(loginID, username+string(credential[:]), out.ClientMAC)
 	if err != nil {
 		httpx.InternalError(w, r, "INTERNAL", "")
 		return
@@ -475,7 +460,12 @@ func (p *Password) loginFinish(w http.ResponseWriter, r *http.Request) {
 		httpx.Unauthorized(w, r, "LOGIN_EXPIRED", "Start the login again")
 		return
 	}
-	clientMAC, err := p.open(loginID, state.Username, state.State)
+	current, lookupErr := p.st.Recovery().GetOpaqueRecordByUsername(ctx, state.Username)
+	var credential [sha256.Size]byte
+	if lookupErr == nil {
+		credential = sha256.Sum256(current.Record)
+	}
+	clientMAC, err := p.open(loginID, state.Username+string(credential[:]), state.State)
 	ok := err == nil
 	if ok {
 		srv, des, serr := p.server("")
@@ -488,7 +478,7 @@ func (p *Password) loginFinish(w http.ResponseWriter, r *http.Request) {
 			ok = srv.LoginFinish(ke3, clientMAC) == nil
 		}
 	}
-	if !ok || state.UserID == nil {
+	if !ok || state.UserID == nil || lookupErr != nil || current.UserID != *state.UserID {
 		p.failure(r, state)
 		httpx.Unauthorized(w, r, "INVALID_CREDENTIALS", "Wrong username or password")
 		return
@@ -501,7 +491,11 @@ func (p *Password) loginFinish(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	hash := sha256.Sum256(token)
-	if err := p.st.Recovery().CreateGrant(ctx, &store.RecoveryGrant{ID: uuid.New(), UserID: userID, TokenHash: hash[:], ExpiresAt: p.now().Add(grantTTL)}); err != nil {
+	if err := p.st.Recovery().CreateGrant(ctx, &store.RecoveryGrant{ID: uuid.New(), UserID: userID, TokenHash: hash[:], ExpiresAt: p.now().Add(grantTTL)}, current.Record); err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			httpx.Unauthorized(w, r, "LOGIN_EXPIRED", "Start the login again")
+			return
+		}
 		httpx.InternalError(w, r, "INTERNAL", "")
 		return
 	}
@@ -552,14 +546,9 @@ func (p *Password) bundle(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	hash := sha256.Sum256(token)
-	g, err := p.st.Recovery().ClaimGrant(r.Context(), hash[:], p.now())
+	b, err := p.st.Recovery().ClaimGrant(r.Context(), hash[:], p.now())
 	if err != nil {
 		httpx.Unauthorized(w, r, "INVALID_GRANT", "")
-		return
-	}
-	b, err := p.st.Recovery().GetBundle(r.Context(), g.UserID)
-	if err != nil {
-		httpx.NotFound(w, r, "NO_BUNDLE", "")
 		return
 	}
 	httpx.WriteJSON(w, http.StatusOK, map[string]any{"version": b.Version, "nonce": b64.EncodeToString(b.Nonce), "ciphertext": b64.EncodeToString(b.Ciphertext)})

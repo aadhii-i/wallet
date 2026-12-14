@@ -263,6 +263,33 @@ describe('HDSigner', () => {
     expect(signed).toBe(viemSigned);
   });
 
+  it('binds typed Mail to the exact confirmed fields and rejects other domains and types', async () => {
+    const { signer, from, account } = await setup();
+    const domain = { name: 'Mail', version: '1', chainId: 11155111, verifyingContract: from };
+    const types = {
+      Person: [{ name: 'name', type: 'string' }, { name: 'wallet', type: 'address' }],
+      Mail: [{ name: 'from', type: 'Person' }, { name: 'to', type: 'Person' }, { name: 'contents', type: 'string' }],
+    } as const;
+    const message = { from: { name: 'Alice', wallet: from }, to: { name: 'Bob', wallet: from }, contents: 'Hello' };
+    const typed = { domain, types, primaryType: 'Mail', message } as const;
+    const json = JSON.stringify({ ...typed, types: { ...types, EIP712Domain: [
+      { name: 'name', type: 'string' }, { name: 'version', type: 'string' },
+      { name: 'chainId', type: 'uint256' }, { name: 'verifyingContract', type: 'address' },
+    ] } });
+    const payload = { kind: 'evm-typed-mail', from, json } as const;
+    const confirmation = signer.confirmations.issue(payload);
+    const result = await signer.sign({ account, payload, confirmation });
+    if (result.kind !== 'evm-typed-mail') throw Error('Unexpected signature');
+    expect(result.signature).toBe(await mnemonicToAccount(ANVIL_MNEMONIC).signTypedData(typed));
+    await expect(signer.sign({ account, payload, confirmation })).rejects.toThrow();
+    for (const modified of [json.replace('11155111', '1'), json.replaceAll('Mail', 'Permit')]) {
+      const other = { ...payload, json: modified };
+      await expect(signer.sign({ account, payload: other, confirmation: signer.confirmations.issue(other) })).rejects.toThrow();
+    }
+    await expect(signer.sign({ account, payload: { ...payload, json: json.replace('Hello', 'Other') },
+      confirmation: signer.confirmations.issue(payload) })).rejects.toThrow();
+  });
+
   it('signs EIP-191 personal messages', async () => {
     const { signer, from, account } = await setup();
     const payload: SigningPayload = { kind: 'evm-personal-message', from, message: '0x68656c6c6f' };

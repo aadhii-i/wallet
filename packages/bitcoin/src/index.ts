@@ -6,4 +6,5 @@ export * from './psbt';
 export * from './signer';
 export * from './adapter';
 export * from './validation';
+export * from './payment';
 export * from './shared';

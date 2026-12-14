@@ -28,6 +28,22 @@ import (
 	"github.com/qdwallet/wallet-api/internal/store/memory"
 )
 
+type relayKeyStore struct {
+	store.Store
+	keys *relayKeys
+}
+
+type relayKeys struct {
+	store.SharedWallets
+	generation *store.KeyGeneration
+}
+
+func (s relayKeyStore) SharedWallets() store.SharedWallets { return s.keys }
+
+func (s *relayKeys) GetKeyGeneration(context.Context, uuid.UUID) (*store.KeyGeneration, []*store.KeygenParticipant, error) {
+	return s.generation, nil, nil
+}
+
 func TestDeviceBoundRelay(t *testing.T) {
 	ctx := context.Background()
 	st := memory.New()
@@ -49,7 +65,8 @@ func TestDeviceBoundRelay(t *testing.T) {
 	if err = st.SharedWallets().CreateAccount(ctx, account); err != nil {
 		t.Fatal(err)
 	}
-	relay, err := New(st, nil, filepath.Join(t.TempDir(), "relay.json"))
+	keys := &relayKeys{SharedWallets: st.SharedWallets()}
+	relay, err := New(relayKeyStore{st, keys}, nil, filepath.Join(t.TempDir(), "relay.json"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -76,15 +93,44 @@ func TestDeviceBoundRelay(t *testing.T) {
 		}
 		w := httptest.NewRecorder()
 		router.ServeHTTP(w, req)
+		if w.Header().Get("Cache-Control") != "private, no-store" {
+			t.Fatal("private Bitcoin relay response must not be cached")
+		}
 		return w.Code
 	}
 	principal := &auth.Principal{UserID: member.UserID, DeviceID: member.DeviceID}
 	valid := sign(q)
+	if code := call(valid, principal, account.ID); code != 503 {
+		t.Fatalf("missing ceremony: %d", code)
+	}
+	keys.generation = &store.KeyGeneration{ID: epoch, WalletID: wallet.ID, MembershipVersion: 3, Status: store.KeygenComplete, Mode: store.KeygenModeDealer}
+	if code := call(valid, principal, account.ID); code != 409 {
+		t.Fatalf("dealer enrollment: %d", code)
+	}
+	keys.generation.Mode = store.KeygenModeDKG
+	keys.generation.Status = store.KeygenCollectingKeys
+	if code := call(valid, principal, account.ID); code != 409 {
+		t.Fatalf("incomplete DKG: %d", code)
+	}
+	keys.generation.Status = store.KeygenComplete
 	if code := call(valid, principal, account.ID); code != 200 {
 		t.Fatalf("valid: %d", code)
 	}
 	if code := call(valid, principal, account.ID); code != 200 {
 		t.Fatalf("retry: %d", code)
+	}
+	for _, kind := range []string{"channel", "attest", "allocation", "disclose"} {
+		packet := q
+		packet.Kind = kind
+		if kind == "allocation" {
+			packet.Session = uuid.NewString()
+		}
+		if code := call(sign(packet), principal, account.ID); code != 200 {
+			t.Fatalf("%s: %d", kind, code)
+		}
+		if code := call(sign(packet), nil, account.ID); code != 404 {
+			t.Fatal("anonymous private message")
+		}
 	}
 	changed := valid
 	changed.Payload += "A"

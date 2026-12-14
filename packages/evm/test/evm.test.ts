@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { mnemonicToAccount } from 'viem/accounts';
 import { custom, encodeFunctionData, erc20Abi, http, parseEther, parseGwei, parseTransaction, recoverTransactionAddress, serializeTransaction } from 'viem';
 import { createNetworkRegistry, assetsForNetwork, type TransferIntent } from '@qd/blockchain';
 import { HDKeyring, HDSigner } from '@qd/wallet-core';
@@ -10,6 +11,16 @@ const mainnet = registry.require('eth-mainnet') as never;
 const ANVIL_MNEMONIC = 'test test test test test test test test test test test junk';
 const A0 = '0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266';
 const A1 = '0x70997970C51812dc3A010C7d01b50e0d17dc79C8';
+
+import { keccak256 } from 'viem';
+
+async function signedFixture(chainId: number) {
+  const raw = await mnemonicToAccount(ANVIL_MNEMONIC).signTransaction({
+    chainId, type: 'eip1559', nonce: 1, gas: 21000n, to: A1, value: 1n,
+    maxFeePerGas: 2n, maxPriorityFeePerGas: 1n,
+  });
+  return { raw, hash: keccak256(raw) };
+}
 
 /** Minimal fake JSON-RPC node for deterministic unit tests. */
 function fakeNode(overrides: Record<string, (params: unknown[]) => unknown> = {}) {
@@ -138,7 +149,7 @@ describe('EvmAdapter (unit)', () => {
     const { transport } = fakeNode({ eth_sendRawTransaction: () => `0x${'11'.repeat(32)}` });
     const a = new EvmAdapter({ network: mainnet, transport });
     await expect(
-      a.broadcastTransaction({ networkId: 'eth-mainnet', raw: '0x02', hash: `0x${'22'.repeat(32)}` }),
+      a.broadcastTransaction({ networkId: 'eth-mainnet', ...await signedFixture(1) }),
     ).rejects.toMatchObject({ code: 'BROADCAST_UNKNOWN' });
   });
 });
@@ -235,7 +246,7 @@ describe('EvmAdapter on Ethereum Sepolia (unit)', () => {
       },
     });
     const a = new EvmAdapter({ network: sepolia, transport, nonceTracker: tracker });
-    await expect(a.broadcastTransaction({ networkId: 'sepolia', raw: '0x02', hash: `0x${'22'.repeat(32)}` })).rejects.toThrow(/insufficient funds/);
+    await expect(a.broadcastTransaction({ networkId: 'sepolia', ...await signedFixture(11155111) })).rejects.toThrow(/insufficient funds/);
     expect(tracker.lastUsed(11155111, A0)).toBeUndefined();
   });
 });
@@ -289,4 +300,23 @@ describe('NonceTracker persistence (audit finding 7)', () => {
     t.markUsed(1, A0, 5);
     expect(snaps.at(-1)).toEqual({ [`1:${A0.toLowerCase()}`]: 5 });
   });
+});
+it('rejects invalid amounts and checksum errors before estimating gas', async () => {
+  const adapter = new EvmAdapter({ network: mainnet, transport: fakeNode().transport });
+  for (const amount of [-1n, 0n, 1n << 256n]) {
+    await expect(adapter.estimateFee(intentNative(amount))).rejects.toThrow('Invalid transfer amount');
+  }
+  await expect(adapter.estimateFee({
+    ...intentNative(), to: '0x70997970C51812dc3A010C7d01b50e0d17dc79c8',
+  })).rejects.toThrow('checksum');
+});
+it('blocks a signed transaction tagged for a different network before RPC submission', async () => {
+  const { transport, calls } = fakeNode();
+  const adapter = new EvmAdapter({ network: mainnet, transport });
+  await expect(adapter.broadcastTransaction({ networkId: 'sepolia', raw: '0x02', hash: '0x00' }))
+    .rejects.toThrow('another network');
+  expect(calls).toEqual([]);
+  await expect(adapter.broadcastTransaction({ networkId: 'eth-mainnet', ...await signedFixture(11155111) }))
+    .rejects.toThrow('Signed bytes');
+  expect(calls).toEqual([]);
 });

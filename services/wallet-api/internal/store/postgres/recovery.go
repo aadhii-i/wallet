@@ -6,6 +6,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/qdwallet/wallet-api/internal/store"
 )
@@ -165,8 +166,16 @@ func (r *recoveryRepo) ListPolicyEscrows(ctx context.Context, userID uuid.UUID) 
 	return out, rows.Err()
 }
 
+type recoveryWriter interface {
+	Exec(context.Context, string, ...any) (pgconn.CommandTag, error)
+}
+
 func (r *recoveryRepo) PutOpaqueRecord(ctx context.Context, rec *store.OpaqueRecord) error {
-	_, err := r.pool.Exec(ctx, `INSERT INTO opaque_records (user_id, username, registration_record, created_at, updated_at)
+	return putRecord(ctx, r.pool, rec)
+}
+
+func putRecord(ctx context.Context, db recoveryWriter, rec *store.OpaqueRecord) error {
+	_, err := db.Exec(ctx, `INSERT INTO opaque_records (user_id, username, registration_record, created_at, updated_at)
 		VALUES ($1,$2,$3,$4,$5)
 		ON CONFLICT (user_id) DO UPDATE SET username=EXCLUDED.username,
 			registration_record=EXCLUDED.registration_record, updated_at=EXCLUDED.updated_at`,
@@ -245,18 +254,30 @@ func (r *recoveryRepo) ResetAttempts(ctx context.Context, username string) error
 	return err
 }
 
-func (r *recoveryRepo) CreateGrant(ctx context.Context, g *store.RecoveryGrant) error {
-	_, err := r.pool.Exec(ctx, `INSERT INTO recovery_grants (id, user_id, token_hash, expires_at) VALUES ($1,$2,$3,$4)`,
-		g.ID, g.UserID, g.TokenHash, g.ExpiresAt)
-	return mapConflict(err)
+func (r *recoveryRepo) CreateGrant(ctx context.Context, g *store.RecoveryGrant, expectedRecord []byte) error {
+	return withTx(ctx, r.pool, func(tx pgx.Tx) error {
+		var id uuid.UUID
+		if err := tx.QueryRow(ctx, "SELECT id FROM users WHERE id=$1 FOR UPDATE", g.UserID).Scan(&id); err != nil {
+			return mapNotFound(err)
+		}
+		tag, err := tx.Exec(ctx, `INSERT INTO recovery_grants (id, user_id, token_hash, expires_at) SELECT $1,$2,$3,$4 FROM opaque_records WHERE user_id=$2 AND registration_record=$5`,
+			g.ID, g.UserID, g.TokenHash, g.ExpiresAt, expectedRecord)
+		if err != nil {
+			return mapConflict(err)
+		}
+		if tag.RowsAffected() != 1 {
+			return store.ErrNotFound
+		}
+		return nil
+	})
 }
 
-func (r *recoveryRepo) ClaimGrant(ctx context.Context, tokenHash []byte, now time.Time) (*store.RecoveryGrant, error) {
-	var g store.RecoveryGrant
-	err := r.pool.QueryRow(ctx, `UPDATE recovery_grants SET used_at=$2
+func (r *recoveryRepo) ClaimGrant(ctx context.Context, tokenHash []byte, now time.Time) (*store.RecoveryBundle, error) {
+	var g store.RecoveryBundle
+	err := r.pool.QueryRow(ctx, `WITH claimed AS (UPDATE recovery_grants SET used_at=$2
 		WHERE token_hash=$1 AND used_at IS NULL AND expires_at > $2
-		RETURNING id, user_id, token_hash, expires_at, used_at`, tokenHash, now).
-		Scan(&g.ID, &g.UserID, &g.TokenHash, &g.ExpiresAt, &g.UsedAt)
+		RETURNING user_id) SELECT user_id,version,nonce,ciphertext,updated_at FROM recovery_bundles JOIN claimed USING(user_id)`, tokenHash, now).
+		Scan(&g.UserID, &g.Version, &g.Nonce, &g.Ciphertext, &g.UpdatedAt)
 	if err != nil {
 		return nil, mapNotFound(err)
 	}
@@ -264,7 +285,11 @@ func (r *recoveryRepo) ClaimGrant(ctx context.Context, tokenHash []byte, now tim
 }
 
 func (r *recoveryRepo) PutBundle(ctx context.Context, b *store.RecoveryBundle) error {
-	_, err := r.pool.Exec(ctx, `INSERT INTO recovery_bundles (user_id, version, nonce, ciphertext, updated_at)
+	return putBundle(ctx, r.pool, b)
+}
+
+func putBundle(ctx context.Context, db recoveryWriter, b *store.RecoveryBundle) error {
+	_, err := db.Exec(ctx, `INSERT INTO recovery_bundles (user_id, version, nonce, ciphertext, updated_at)
 		VALUES ($1,$2,$3,$4,$5)
 		ON CONFLICT (user_id) DO UPDATE SET version=EXCLUDED.version, nonce=EXCLUDED.nonce,
 			ciphertext=EXCLUDED.ciphertext, updated_at=EXCLUDED.updated_at`,

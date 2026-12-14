@@ -163,7 +163,7 @@ func (s *Coordinator) validateCoins(ctx context.Context, policy Policy, coins []
 	total := int64(0)
 	for _, coin := range coins {
 		value, err := strconv.ParseInt(coin.Value, 10, 64)
-		if err != nil || value <= 0 || value > 2100000000000000 || !regexpTxID.MatchString(coin.TxID) || coin.Branch > 1 || coin.Index >= 10000 || coin.Branch == 0 && coin.Index != 0 || seen[coinPoint(coin)] {
+		if err != nil || value <= 0 || value > 2100000000000000 || !regexpTxID.MatchString(coin.TxID) || coin.Branch > 1 || coin.Index >= 10000 || seen[coinPoint(coin)] {
 			return invalid("invalid or duplicate nominated Bitcoin coin")
 		}
 		seen[coinPoint(coin)] = true
