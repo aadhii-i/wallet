@@ -217,6 +217,9 @@ test('504px desktop panel has visible lightweight motion, pause/resume, and a se
   await expect(landing).toHaveAttribute('data-motion-active', 'true');
   await expect(landing).toHaveAttribute('data-enhanced-motion', 'false');
   const preview = page.locator('[data-dashboard-demo]');
+  const mark = page.locator('[data-hero] picture img');
+  await expect.poll(() => mark.evaluate((image: HTMLImageElement) => image.currentSrc))
+    .toMatch(/\/chamelo-wink\.gif$/);
   await expect
     .poll(() =>
       preview.evaluate((element) =>
@@ -237,6 +240,8 @@ test('504px desktop panel has visible lightweight motion, pause/resume, and a se
     .getByRole('button', { name: 'Pause animations', exact: true })
     .click();
   await expect(landing).toHaveAttribute('data-motion-active', 'false');
+  await expect.poll(() => mark.evaluate((image: HTMLImageElement) => image.currentSrc))
+    .toMatch(/\/chamelo-static\.webp$/);
   await expect
     .poll(() => preview.evaluate((element) => element.getAnimations().length))
     .toBe(0);

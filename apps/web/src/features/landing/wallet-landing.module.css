@@ -1363,7 +1363,11 @@
 .landing .hero h1 { font-size: clamp(48px,6vw,94px); font-weight: 800; letter-spacing: -.07em; line-height: .96; }
 .landing .hero h1 > span { display: block; white-space: normal; }
 .landing .hero h1 .accent { color: var(--landing-jade); background: none; -webkit-text-fill-color: currentColor; }
-.landing .primaryCta { background: linear-gradient(125deg,#8ecb9a,#5a9a6b); color: #0b190f; }
+.landing .primaryCta,
+.landing .headerCta { background: #ffd436; color: #222810; }
+.heroMark { width: 100%; max-width: 480px; margin-inline: auto; }
+.heroMark img { width: 100%; border-radius: clamp(20px, 5vw, 36px); }
+.walletPreview { width: 100%; max-width: 520px; margin: 28px auto 72px; }
 .landing .features { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 18px; }
 .modeHeading { grid-column: 1/-1; font-size: clamp(28px,3.5vw,50px); letter-spacing: -.05em; }
 .features h3 { font-size: 20px; }
