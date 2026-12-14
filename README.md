@@ -13,6 +13,7 @@ A non-custodial, multi-chain wallet (Ethereum / EVM now, Monero and QD/MPC signi
 - **Enable another chain:** [docs/operations/enable-an-evm-chain.md](docs/operations/enable-an-evm-chain.md)
 - **Shared wallets (50% approvals) and multi-user local testing:** [docs/architecture/shared-wallet-authorization.md](docs/architecture/shared-wallet-authorization.md) ([ADR 0017](docs/adr/0017-shared-wallet-approval-policy-separate-from-raccoon-threshold.md))
 - **Shared-wallet key generation and share provisioning (trusted dealer):** [docs/architecture/shared-wallet-key-generation.md](docs/architecture/shared-wallet-key-generation.md) ([ADR 0018](docs/adr/0018-shared-wallet-trusted-dealer-keygen-and-hpke-share-delivery.md))
+- **Distributed key generation (no dealer, testnet, `ENABLE_DKG`):** [ADR 0027](docs/adr/0027-distributed-key-generation-for-threshold-raccoon.md)
 - **Shared-wallet signing and on-chain execution (QdAccount on Anvil):** [docs/architecture/shared-wallet-signing-and-execution.md](docs/architecture/shared-wallet-signing-and-execution.md) ([ADR 0019](docs/adr/0019-networked-threshold-raccoon-signing-and-qdaccount-execution.md))
 
 ## What works today

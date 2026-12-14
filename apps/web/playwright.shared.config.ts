@@ -20,7 +20,7 @@ process.env.QD_E2E_ANVIL_URL = `http://127.0.0.1:${ANVIL_PORT}`;
 
 export default defineConfig({
   testDir: './e2e',
-  testMatch: /(shared-(wallet|signing|modes)|account-recovery)\.spec\.ts/,
+  testMatch: /(shared-(wallet|signing|modes|dkg)|account-recovery)\.spec\.ts/,
   timeout: 600_000,
   expect: { timeout: 20_000 },
   fullyParallel: false,
@@ -64,6 +64,7 @@ export default defineConfig({
         COOKIE_SECURE: 'false',
         DEV_CREDENTIAL_RATE_BURST: '200',
         ENABLE_SHARED_WALLETS: 'true',
+        ENABLE_DKG: 'true', // ADR 0027; development only (production also needs DKG_ALLOW_UNREVIEWED)
         // ADR 0025 password login; without OPAQUE_SERVER_SETUP the API uses an ephemeral dev key.
         ENABLE_PASSWORD_RECOVERY: 'true',
         ALLOWED_ORIGINS: 'http://localhost:3100',

@@ -115,6 +115,18 @@ func writeErr(w http.ResponseWriter, r *http.Request, err error) {
 		httpx.Forbidden(w, r, "NOT_ELIGIBLE", err.Error())
 	case errors.Is(err, ErrDuplicateVote):
 		httpx.Conflict(w, r, "DUPLICATE_VOTE", err.Error())
+	case errors.Is(err, ErrDkgDisabled):
+		httpx.Forbidden(w, r, "DKG_DISABLED", err.Error())
+	case errors.Is(err, ErrDkgWrongMode):
+		httpx.Conflict(w, r, "KEYGEN_WRONG_MODE", err.Error())
+	case errors.Is(err, ErrDkgOutOfOrder):
+		httpx.Conflict(w, r, "DKG_NOT_READY", err.Error())
+	case errors.Is(err, ErrDkgDuplicate):
+		httpx.Conflict(w, r, "DKG_DUPLICATE", err.Error())
+	case errors.Is(err, ErrDkgCommitment):
+		httpx.BadRequest(w, r, "DKG_COMMITMENT_MISMATCH", err.Error())
+	case errors.Is(err, ErrDkgDisagreement):
+		httpx.Conflict(w, r, "DKG_FAILED", err.Error())
 	case errors.Is(err, ErrKeygenInProgress):
 		httpx.Conflict(w, r, "KEYGEN_IN_PROGRESS", err.Error())
 	case errors.Is(err, ErrAlreadyInitialized):

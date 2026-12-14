@@ -109,6 +109,12 @@ function readQVec(bytes: Uint8Array, off: number, len: number, what: string): Po
   });
 }
 
+/** Decodes exactly `len` polynomials of 7-byte coefficients (encodeQVec), each < q. */
+export function decodeQVec(bytes: Uint8Array, len: number, what = 'vector'): PolyVec {
+  if (bytes.length !== len * N * 7) throw new EncodingError(`${what} has the wrong length`);
+  return readQVec(bytes, 0, len, what);
+}
+
 /**
  * Layout: "QDKS" ‖ version ‖ index ‖ T ‖ N ‖ s_i (ℓ·n × u56) ‖ seedA ‖ tFull (k·n × u56)
  *         ‖ chaincode ‖ seedsOut (N × 32) ‖ seedsIn (N × 32).

@@ -276,6 +276,24 @@ export interface VaultOps {
   qdAccountKey: { req: { walletId: string; derivationIndex: number }; res: QdAccountKey };
   qdSignRound: { req: QdSignRoundRequest; res: { payload: string } };
   qdForgetSession: { req: { sessionId: string }; res: void };
+  // ---- distributed key generation (ADR 0027). Secret state stays sealed in the
+  // share store; results are commitments, reveals, ciphertexts and fingerprints.
+  qdDkgRound1: { req: { c: DkgFacts; index: number }; res: { commitR: string } };
+  qdDkgRound2: { req: { c: DkgFacts }; res: { r: string } };
+  qdDkgRound3: {
+    req: { c: DkgFacts; commitsR: string[]; rs: string[]; recipientKeys: string[] };
+    res: { commitT: string; envelopes: { to: number; enc: string; ct: string }[] };
+  };
+  qdDkgRevealT: { req: { c: DkgFacts }; res: { t: string } };
+  qdDkgCombine: {
+    req: { c: DkgFacts; commitsT: string[]; ts: string[]; incoming: { from: number; enc: string; ct: string }[] };
+    res: { fingerprint: string; trialPublicKey: string; incomingDigest: string };
+  };
+  qdDkgTrialRound: {
+    req: { c: DkgFacts; fingerprint: string; setIndex: number; act: number[]; round: 1 | 2 | 3; inputs: string[] };
+    res: { payload: string };
+  };
+  qdDkgFinish: { req: { c: DkgFacts; participantId: string; fingerprint: string }; res: { incomingDigest: string } };
   qdVerifySignature: {
     req: { walletId: string; derivationIndex: number; message: string; signature: string };
     res: boolean;
@@ -364,6 +382,15 @@ export interface QdAccountKey {
  * One signing round for this device's party. `inputs` are the previous
  * round's payloads (base64url) in active-set order: none for round 1.
  */
+/** The public facts of one DKG ceremony (ADR 0027). */
+export interface DkgFacts {
+  walletId: string;
+  keygenId: string;
+  threshold: number;
+  parties: number;
+  membershipVersion: number;
+}
+
 export interface QdSignRoundRequest {
   walletId: string;
   keygenId: string;

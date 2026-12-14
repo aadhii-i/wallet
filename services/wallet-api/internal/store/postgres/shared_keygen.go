@@ -17,19 +17,20 @@ import (
 // and a ceremony step can never interleave.
 
 const keygenCols = `id, wallet_id, membership_version, threshold, parties, dealer_member_id, status, failure_reason,
-	fingerprint, dealer_signature, created_at, expires_at, ended_at`
+	fingerprint, dealer_signature, created_at, expires_at, ended_at, mode`
 
 const keygenPartCols = `keygen_id, member_id, party_index, encryption_key, key_signature, key_registered_at,
 	envelope_enc, envelope_ct, envelope_hash, envelope_fingerprint, ack_signature, provisioned_at`
 
 func scanKeygen(row pgx.Row) (*store.KeyGeneration, error) {
 	var k store.KeyGeneration
-	var status string
+	var status, mode string
 	if err := row.Scan(&k.ID, &k.WalletID, &k.MembershipVersion, &k.Threshold, &k.Parties, &k.DealerMemberID, &status, &k.FailureReason,
-		&k.Fingerprint, &k.DealerSignature, &k.CreatedAt, &k.ExpiresAt, &k.EndedAt); err != nil {
+		&k.Fingerprint, &k.DealerSignature, &k.CreatedAt, &k.ExpiresAt, &k.EndedAt, &mode); err != nil {
 		return nil, mapNotFound(err)
 	}
 	k.Status = store.KeygenStatus(status)
+	k.Mode = store.KeygenMode(mode)
 	return &k, nil
 }
 
@@ -55,6 +56,9 @@ func listKeygenParts(ctx context.Context, q interface {
 
 func failKeygenTx(ctx context.Context, tx pgx.Tx, keygenID uuid.UUID, reason string, now time.Time) (*store.KeyGeneration, error) {
 	if _, err := tx.Exec(ctx, `UPDATE shared_key_generation_participants SET envelope_enc=NULL, envelope_ct=NULL WHERE keygen_id=$1`, keygenID); err != nil {
+		return nil, err
+	}
+	if _, err := tx.Exec(ctx, `DELETE FROM shared_dkg_messages WHERE keygen_id=$1 AND kind='envelope'`, keygenID); err != nil {
 		return nil, err
 	}
 	return scanKeygen(tx.QueryRow(ctx, `UPDATE shared_key_generations SET status='failed', failure_reason=$2, ended_at=$3
@@ -130,9 +134,9 @@ func (r *sharedRepo) CreateKeyGeneration(ctx context.Context, kg *store.KeyGener
 				return err
 			}
 		}
-		if _, err := tx.Exec(ctx, `INSERT INTO shared_key_generations (`+keygenCols+`) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)`,
+		if _, err := tx.Exec(ctx, `INSERT INTO shared_key_generations (`+keygenCols+`) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)`,
 			kg.ID, kg.WalletID, kg.MembershipVersion, kg.Threshold, kg.Parties, kg.DealerMemberID, string(kg.Status), kg.FailureReason,
-			kg.Fingerprint, kg.DealerSignature, kg.CreatedAt, kg.ExpiresAt, kg.EndedAt); err != nil {
+			kg.Fingerprint, kg.DealerSignature, kg.CreatedAt, kg.ExpiresAt, kg.EndedAt, string(modeOrDealer(kg.Mode))); err != nil {
 			return mapConflict(err) // the partial unique index enforces one open ceremony
 		}
 		for _, p := range parts {
@@ -272,6 +276,9 @@ func (r *sharedRepo) AckProvisioning(ctx context.Context, keygenID, memberID uui
 		if version != kg.MembershipVersion {
 			return store.ErrStale // unreachable: membership changes fail the open ceremony first
 		}
+		if _, err := tx.Exec(ctx, `DELETE FROM shared_dkg_messages WHERE keygen_id=$1 AND kind='envelope'`, keygenID); err != nil {
+			return err
+		}
 		k, err := scanKeygen(tx.QueryRow(ctx, `UPDATE shared_key_generations SET status='complete', ended_at=$2 WHERE id=$1 RETURNING `+keygenCols, keygenID, now))
 		if err != nil {
 			return err
@@ -295,4 +302,77 @@ func (r *sharedRepo) FailKeyGeneration(ctx context.Context, keygenID uuid.UUID, 
 		return err
 	})
 	return out, err
+}
+
+func modeOrDealer(m store.KeygenMode) store.KeygenMode {
+	if m == "" {
+		return store.KeygenModeDealer
+	}
+	return m
+}
+
+// ---- distributed key generation (ADR 0027) ----------------------------------------
+
+func (r *sharedRepo) PutDkgMessage(ctx context.Context, m *store.DkgMessage, now time.Time) error {
+	return r.keygenStep(ctx, m.KeygenID, store.KeygenDealing, now, func(tx pgx.Tx, kg *store.KeyGeneration) error {
+		if kg.Mode != store.KeygenModeDKG {
+			return store.ErrKeygenClosed
+		}
+		_, err := tx.Exec(ctx, `INSERT INTO shared_dkg_messages (keygen_id, kind, from_party, to_party, set_index, payload, signature, created_at)
+			VALUES ($1,$2,$3,$4,$5,$6,$7,$8)`, m.KeygenID, m.Kind, m.From, m.To, m.SetIndex, m.Payload, m.Signature, now)
+		return mapConflict(err)
+	})
+}
+
+func (r *sharedRepo) ListDkgMessages(ctx context.Context, keygenID uuid.UUID, kind string, to int) ([]*store.DkgMessage, error) {
+	rows, err := r.pool.Query(ctx, `SELECT keygen_id, kind, from_party, to_party, set_index, payload, signature, created_at
+		FROM shared_dkg_messages WHERE keygen_id=$1 AND kind=$2 AND ($3 < 0 OR to_party=$3)
+		ORDER BY set_index, from_party, to_party`, keygenID, kind, to)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []*store.DkgMessage
+	for rows.Next() {
+		var m store.DkgMessage
+		if err := rows.Scan(&m.KeygenID, &m.Kind, &m.From, &m.To, &m.SetIndex, &m.Payload, &m.Signature, &m.CreatedAt); err != nil {
+			return nil, err
+		}
+		out = append(out, &m)
+	}
+	return out, rows.Err()
+}
+
+func (r *sharedRepo) CompleteDkg(ctx context.Context, keygenID uuid.UUID, fingerprint []byte, hashes map[uuid.UUID][]byte, now time.Time) (*store.KeyGeneration, error) {
+	var out *store.KeyGeneration
+	err := r.keygenStep(ctx, keygenID, store.KeygenDealing, now, func(tx pgx.Tx, kg *store.KeyGeneration) error {
+		if kg.Mode != store.KeygenModeDKG {
+			return store.ErrKeygenClosed
+		}
+		parts, err := listKeygenParts(ctx, tx, keygenID)
+		if err != nil {
+			return err
+		}
+		for _, p := range parts {
+			if len(hashes[p.MemberID]) == 0 {
+				return store.ErrKeygenIncomplete
+			}
+		}
+		for _, p := range parts {
+			if _, err := tx.Exec(ctx, `UPDATE shared_key_generation_participants SET envelope_hash=$3, envelope_fingerprint=$4
+				WHERE keygen_id=$1 AND member_id=$2`, keygenID, p.MemberID, hashes[p.MemberID], fingerprint); err != nil {
+				return err
+			}
+		}
+		if _, err := tx.Exec(ctx, `DELETE FROM shared_dkg_messages WHERE keygen_id=$1 AND kind='envelope'`, keygenID); err != nil {
+			return err
+		}
+		out, err = scanKeygen(tx.QueryRow(ctx, `UPDATE shared_key_generations SET status='awaiting_provisioning', fingerprint=$2
+			WHERE id=$1 RETURNING `+keygenCols, keygenID, fingerprint))
+		return err
+	})
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
 }

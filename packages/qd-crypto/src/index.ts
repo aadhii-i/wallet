@@ -14,3 +14,4 @@ export {
 export * from './keys';
 export * from './signing';
 export * from './encoding';
+export * from './dkg';

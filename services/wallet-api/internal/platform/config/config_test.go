@@ -142,3 +142,22 @@ func TestProductionRelayerKeysTestnetsOnly(t *testing.T) {
 		t.Fatalf("development refused relayer keys: %v", err)
 	}
 }
+
+// ADR 0027: DKG is off by default and needs an explicit acknowledgement in production.
+func TestDKGProductionNeedsAcknowledgement(t *testing.T) {
+	prodEnv(t)
+	cfg, _ := Load()
+	if cfg.EnableDKG {
+		t.Fatal("DKG enabled by default")
+	}
+	t.Setenv("ENABLE_DKG", "true")
+	cfg, _ = Load()
+	if err := cfg.Validate(); err == nil || !strings.Contains(err.Error(), "ENABLE_DKG is refused in production") {
+		t.Fatalf("unreviewed DKG accepted in production: %v", err)
+	}
+	t.Setenv("DKG_ALLOW_UNREVIEWED", "true")
+	cfg, _ = Load()
+	if err := cfg.Validate(); err != nil {
+		t.Fatalf("acknowledged DKG refused: %v", err)
+	}
+}

@@ -55,6 +55,17 @@ import {
   openRecoveryBundle,
   sealRecoveryBundle,
   type RecoveryKey,
+  DKG_TRIAL_DERIVATION_INDEX,
+  dkgCombined,
+  dkgCommitmentR,
+  dkgRound1,
+  dkgRound2,
+  dkgRound3,
+  dkgRound4Combine,
+  dkgRound4Reveal,
+  dkgShare,
+  dkgTrialMessage,
+  dkgTrialSid,
 } from '@qd/wallet-core';
 import { BitcoinSigner, extractSignedTx, psbtOutpoints } from '@qd/bitcoin';
 import { Transaction, PrivateKey } from '@hashgraph/sdk';
@@ -69,6 +80,7 @@ import {
   encodeRound1,
   encodeRound2,
   encodeRound3,
+  encodeKeyShare,
   type KeyShare,
   publicKeyHash,
   verify as raccoonVerify,
@@ -110,6 +122,8 @@ async function burnRaccoonSid(sid: string): Promise<void> {
  * with signer_state_lost and is retried with a new sid.
  */
 const signingParties = new Map<string, { party: QdParty; sid: Uint8Array; act: number[]; walletId: string }>();
+/** DKG trial-signing parties (R5), in worker memory only, by `${keygenId}/${setIndex}`. */
+const dkgTrialParties = new Map<string, QdParty>();
 const ADDRESS_PROOF_RE = /^QDWallet-Address\|v1\|[0-9a-f-]{36}\|(0x[0-9a-f]{40})\|[0-9a-f-]{36}$/;
 const BTC_PROOF_RE =
   /^QDWallet-BTC\|v1\|[0-9a-f-]{36}\|(mainnet|testnet4)\|([a-z0-9]+)\|[0-9a-f-]{36}$/;
@@ -220,6 +234,12 @@ function requireRecovery(): NonNullable<typeof recovery> {
   requireUnlocked();
   if (!recovery) throw new OpError('LOCKED', 'Wallet is locked');
   return recovery;
+}
+
+async function dkgStateOf(keygenId: string): Promise<Uint8Array> {
+  const s = await shareStore.dkgState(keygenId);
+  if (!s) throw new OpError('NO_DKG_STATE', 'This device has no state for this key generation; it cannot continue it');
+  return s;
 }
 
 function requireShareStore(): void {
@@ -1053,6 +1073,125 @@ const handlers: { [K in VaultOp]: (args: VaultOps[K]['req']) => Promise<VaultOps
 
   async qdForgetSession({ sessionId }) {
     signingParties.delete(sessionId);
+  },
+
+  // ---- distributed key generation (ADR 0027) ------------------------------
+  // The party's state (r_i, seeds, t_i, then the combined share) is sealed in
+  // the share store between rounds; msk_i exists only inside qdDkgRound3.
+
+  async qdDkgRound1({ c, index }) {
+    requireUnlocked();
+    requireShareStore();
+    touch();
+    const existing = await shareStore.dkgState(c.keygenId);
+    if (existing) return { commitR: dkgCommitmentR(c, existing) };
+    const out = dkgRound1(c, index);
+    await shareStore.putDkgState(c.walletId, c.keygenId, out.state);
+    wipe(out.state);
+    return { commitR: out.commitR };
+  },
+
+  async qdDkgRound2({ c }) {
+    requireUnlocked();
+    requireShareStore();
+    return dkgRound2(c, await dkgStateOf(c.keygenId));
+  },
+
+  async qdDkgRound3({ c, commitsR, rs, recipientKeys }) {
+    requireUnlocked();
+    requireShareStore();
+    touch();
+    const out = await dkgRound3(c, await dkgStateOf(c.keygenId), commitsR, rs, recipientKeys.map(fromBase64Url));
+    await shareStore.putDkgState(c.walletId, c.keygenId, out.state);
+    wipe(out.state);
+    return { commitT: out.commitT, envelopes: out.envelopes };
+  },
+
+  async qdDkgRevealT({ c }) {
+    requireUnlocked();
+    requireShareStore();
+    return dkgRound4Reveal(c, await dkgStateOf(c.keygenId));
+  },
+
+  async qdDkgCombine({ c, commitsT, ts, incoming }) {
+    requireUnlocked();
+    requireShareStore();
+    touch();
+    const sk = await shareStore.recipientPrivateKey(c.keygenId);
+    try {
+      const out = await dkgRound4Combine(c, await dkgStateOf(c.keygenId), commitsT, ts, incoming, sk);
+      await shareStore.putDkgState(c.walletId, c.keygenId, out.state);
+      wipe(out.state);
+      return { fingerprint: out.fingerprint, trialPublicKey: out.trialPublicKey, incomingDigest: out.incomingDigest };
+    } finally {
+      wipe(sk);
+    }
+  },
+
+  /** R5: the sid, message and derivation index are derived here, never taken from the caller. */
+  async qdDkgTrialRound({ c, fingerprint, setIndex, act, round, inputs }) {
+    requireUnlocked();
+    requireShareStore();
+    touch();
+    const bad = (m: string) => new OpError('SIGNING_REFUSED', m);
+    const state = await dkgStateOf(c.keygenId);
+    const mine = dkgCombined(c, state);
+    if (!mine || mine.fingerprint !== fingerprint) throw bad('The trial is for a different key than this device combined');
+    if (!Number.isInteger(setIndex) || setIndex < 0 || act.length !== c.threshold) throw bad('Malformed trial request');
+    const sid = dkgTrialSid(c.keygenId, setIndex);
+    const msg = dkgTrialMessage(c.keygenId, fingerprint);
+    const key = `${c.keygenId}/${setIndex}`;
+    try {
+      if (round === 1) {
+        if (dkgTrialParties.has(key)) throw bad('Round 1 already produced for this trial');
+        const party = new QdParty(dkgShare(c, state));
+        if (!act.includes(party.index)) throw bad('This device is not in this trial set');
+        await burnRaccoonSid(toHex(sid).slice(2));
+        const r1 = party.round1({ sid, act, derivationIndex: DKG_TRIAL_DERIVATION_INDEX, msg });
+        dkgTrialParties.set(key, party);
+        return { payload: toBase64Url(encodeRound1(r1)) };
+      }
+      const party = dkgTrialParties.get(key);
+      if (!party) throw new OpError('SIGNER_STATE_LOST', 'This device no longer holds the trial state; restart the key generation');
+      if (inputs.length !== act.length) throw bad('Wrong number of round inputs');
+      const bytes = inputs.map(fromBase64Url);
+      if (round === 2) return { payload: toBase64Url(encodeRound2(party.round2(sid, bytes.map((b, k) => decodeRound1(act[k]!, b))), act)) };
+      dkgTrialParties.delete(key);
+      return { payload: toBase64Url(encodeRound3(party.round3(sid, bytes.map((b, k) => decodeRound2(act[k]!, b, act))))) };
+    } catch (e) {
+      if (e instanceof SigningError) {
+        dkgTrialParties.delete(key);
+        throw new OpError('PROTOCOL_ABORT', e.message);
+      }
+      throw e;
+    }
+  },
+
+  /** After the server verified every trial signature: store the share like a received one. */
+  async qdDkgFinish({ c, participantId, fingerprint }) {
+    requireUnlocked();
+    requireShareStore();
+    touch();
+    const state = await dkgStateOf(c.keygenId);
+    const mine = dkgCombined(c, state);
+    if (!mine || mine.fingerprint !== fingerprint) throw new OpError('SHARE_MISMATCH', 'The server reports a different key than this device combined');
+    const key = dkgShare(c, state);
+    const bytes = encodeKeyShare(key);
+    try {
+      await shareStore.putShare(
+        {
+          walletId: c.walletId, keygenId: c.keygenId, participantId, partyIndex: key.index, threshold: c.threshold, parties: c.parties,
+          membershipVersion: c.membershipVersion, fingerprint, storedAt: new Date().toISOString(),
+        },
+        bytes,
+      );
+    } finally {
+      wipe(bytes);
+      key.share.forEach((p) => p.fill(0));
+    }
+    await shareStore.deleteDkgState(c.keygenId);
+    await shareStore.deleteRecipientKey(c.keygenId).catch(() => undefined);
+    return { incomingDigest: mine.incomingDigest };
   },
 
   /** Independent check on this device: the coordinator's signature verifies under this device's own pk_j. */

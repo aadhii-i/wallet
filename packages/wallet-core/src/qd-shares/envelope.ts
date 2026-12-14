@@ -27,6 +27,7 @@ export class ShareProvisioningError extends Error {
       | 'DECRYPTION_FAILED'
       | 'SHARE_MISMATCH'
       | 'SELF_CHECK_FAILED'
+      | 'DKG_FAILED'
       | 'STORE_LOCKED'
       | 'STORE_CORRUPT'
       | 'NOT_FOUND'
@@ -140,6 +141,61 @@ export async function openFromSender(
   } catch (e) {
     if (e instanceof ShareProvisioningError) throw e;
     // Wrong recipient, wrong context and tampering are indistinguishable by design.
+    throw new ShareProvisioningError('DECRYPTION_FAILED', 'Envelope could not be opened');
+  }
+}
+
+// ---------------------------------------------------------------------------
+// DKG envelopes (ADR 0027): party `from` → party `to`, one ceremony.
+// ---------------------------------------------------------------------------
+
+export interface DkgEnvelopeContext {
+  walletId: string;
+  keygenId: string;
+  from: number;
+  to: number;
+  threshold: number;
+  parties: number;
+  membershipVersion: number;
+}
+
+export function dkgEnvelopeInfo(c: DkgEnvelopeContext): Uint8Array {
+  const intIn = (x: number, lo: number, hi: number) => Number.isInteger(x) && x >= lo && x <= hi;
+  if (
+    !UUID_RE.test(c.walletId) || !UUID_RE.test(c.keygenId) || !intIn(c.parties, 1, 64) ||
+    !intIn(c.threshold, 1, c.parties) || !intIn(c.from, 1, c.parties) || !intIn(c.to, 1, c.parties) ||
+    !intIn(c.membershipVersion, 1, Number.MAX_SAFE_INTEGER)
+  ) {
+    throw new ShareProvisioningError('BAD_CONTEXT', 'Invalid DKG envelope context');
+  }
+  return utf8ToBytes(
+    ['QDWallet-DkgEnvelope', 'v1', c.walletId, c.keygenId, c.from, c.to, c.threshold, c.parties, c.membershipVersion].join('|'),
+  );
+}
+
+/** Seals a DKG private message to one party; the info binds sender, recipient and ceremony. */
+export async function sealDkgEnvelope(recipientPublicKey: Uint8Array, c: DkgEnvelopeContext, plaintext: Uint8Array): Promise<ShareEnvelope> {
+  if (recipientPublicKey.length !== XWING_PUBLIC_KEY_BYTES) throw new ShareProvisioningError('BAD_KEY', 'Invalid recipient key');
+  const s = hpke();
+  let pk: CryptoKey;
+  try {
+    pk = await s.kem.deserializePublicKey(recipientPublicKey);
+  } catch {
+    throw new ShareProvisioningError('BAD_KEY', 'Invalid recipient key');
+  }
+  const { ct, enc } = await s.seal({ recipientPublicKey: pk, info: dkgEnvelopeInfo(c) }, plaintext);
+  return { enc: new Uint8Array(enc), ct: new Uint8Array(ct) };
+}
+
+export async function openDkgEnvelope(recipientPrivateKey: Uint8Array, c: DkgEnvelopeContext, envelope: ShareEnvelope): Promise<Uint8Array> {
+  if (recipientPrivateKey.length !== XWING_PRIVATE_KEY_BYTES) throw new ShareProvisioningError('BAD_KEY', 'Invalid private key');
+  if (envelope.enc.length !== XWING_ENC_BYTES) throw new ShareProvisioningError('DECRYPTION_FAILED', 'Envelope could not be opened');
+  const s = hpke();
+  try {
+    const sk = await s.kem.deserializePrivateKey(recipientPrivateKey);
+    return new Uint8Array(await s.open({ recipientKey: sk, enc: envelope.enc, info: dkgEnvelopeInfo(c) }, envelope.ct));
+  } catch (e) {
+    if (e instanceof ShareProvisioningError) throw e;
     throw new ShareProvisioningError('DECRYPTION_FAILED', 'Envelope could not be opened');
   }
 }

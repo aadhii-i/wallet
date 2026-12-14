@@ -47,6 +47,8 @@ interface StoreValue {
   check: Sealed;
   shares: Record<string, { info: ShareInfo; sealed: Sealed }>;
   recipientKeys: Record<string, { info: RecipientKeyInfo; sealed: Sealed }>;
+  /** ADR 0027: a party's in-progress DKG state, by key generation (absent in older stores). */
+  dkgStates?: Record<string, { walletId: string; sealed: Sealed }>;
 }
 
 const KEY = 'qdShareStore';
@@ -192,6 +194,27 @@ export class QdShareStore {
   async deleteRecipientKey(keygenId: string): Promise<void> {
     await this.mutate((v) => {
       delete v.recipientKeys[keygenId];
+    });
+  }
+
+  /** SECRET input: this party's DKG state between rounds (ADR 0027). */
+  async putDkgState(walletId: string, keygenId: string, state: Uint8Array): Promise<void> {
+    await this.mutate((v, key) => {
+      v.dkgStates ??= {};
+      v.dkgStates[keygenId] = { walletId, sealed: seal(key, state, aad('dkg', keygenId, { walletId })) };
+    });
+  }
+
+  /** SECRET result, or undefined when this device has no state for that ceremony. */
+  async dkgState(keygenId: string): Promise<Uint8Array | undefined> {
+    const key = this.requireKey();
+    const rec = (await this.load())?.dkgStates?.[keygenId];
+    return rec ? open(key, rec.sealed, aad('dkg', keygenId, { walletId: rec.walletId })) : undefined;
+  }
+
+  async deleteDkgState(keygenId: string): Promise<void> {
+    await this.mutate((v) => {
+      if (v.dkgStates) delete v.dkgStates[keygenId];
     });
   }
 
@@ -345,6 +368,12 @@ export class QdShareStore {
       for (const [id, rec] of Object.entries(v.recipientKeys)) {
         const pt = open(oldKey, rec.sealed, aad('rk', id, rec.info));
         next.recipientKeys[id] = { info: rec.info, sealed: seal(newKey, pt, aad('rk', id, rec.info)) };
+        wipe(pt);
+      }
+      for (const [id, rec] of Object.entries(v.dkgStates ?? {})) {
+        const pt = open(oldKey, rec.sealed, aad('dkg', id, { walletId: rec.walletId }));
+        next.dkgStates ??= {};
+        next.dkgStates[id] = { walletId: rec.walletId, sealed: seal(newKey, pt, aad('dkg', id, { walletId: rec.walletId })) };
         wipe(pt);
       }
       await this.kv.set(KEY, next);

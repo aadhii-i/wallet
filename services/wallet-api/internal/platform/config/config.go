@@ -120,6 +120,12 @@ type Config struct {
 	// the public testnets in ProductionRelayerChains, never for a mainnet.
 	RelayerKeys         map[int64]string
 	EnableSharedWallets bool
+	// EnableDKG allows shared-wallet keys from distributed key generation
+	// (ADR 0027) instead of the trusted dealer. Off by default; in production
+	// it also needs DKGAllowUnreviewed until the protocol has had an external
+	// cryptographer review.
+	EnableDKG          bool
+	DKGAllowUnreviewed bool
 	// EnablePasswordRecovery (ENABLE_PASSWORD_RECOVERY) turns on username +
 	// password account recovery (ADR 0025, OPAQUE). OpaqueServerSetup
 	// (OPAQUE_SERVER_SETUP, secret) is the server's OPAQUE key material from
@@ -214,6 +220,8 @@ func Load() (*Config, error) {
 		Store:                  StoreKind(getenv("STORE", string(StoreMemory))),
 		StoreSnapshot:          os.Getenv("STORE_SNAPSHOT"),
 		EnableSharedWallets:    getbool("ENABLE_SHARED_WALLETS", false),
+		EnableDKG:              getbool("ENABLE_DKG", false),
+		DKGAllowUnreviewed:     getbool("DKG_ALLOW_UNREVIEWED", false),
 		EnablePasswordRecovery: getbool("ENABLE_PASSWORD_RECOVERY", false),
 		OpaqueServerSetup:      os.Getenv("OPAQUE_SERVER_SETUP"),
 		RPCBackgroundRPS:       getint("RPC_BACKGROUND_RPS", 3),
@@ -414,6 +422,9 @@ func (c *Config) Validate() error {
 		}
 		if len(c.RelayerKeys) != 0 && !c.EnableSharedWallets {
 			errs = append(errs, "RELAYER_PRIVATE_KEY_* is set but ENABLE_SHARED_WALLETS is not true")
+		}
+		if c.EnableDKG && !c.DKGAllowUnreviewed {
+			errs = append(errs, "ENABLE_DKG is refused in production until the protocol is reviewed (ADR 0027); set DKG_ALLOW_UNREVIEWED=true only for a testnet deployment")
 		}
 	}
 	if len(errs) > 0 {
