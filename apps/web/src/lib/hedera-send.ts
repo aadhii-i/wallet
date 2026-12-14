@@ -81,7 +81,7 @@ export function assessHbarSendAmount(
 
 /** Returns true when `amountTinybars` plus the fee reserve fits in the balance. */
 export function canSpendHbar(amountTinybars: bigint, balanceTinybars: bigint): boolean {
-  return amountTinybars + HBAR_TRANSFER_FEE_BUFFER_TINYBARS <= balanceTinybars;
+  return amountTinybars > 0n && amountTinybars + HBAR_TRANSFER_FEE_BUFFER_TINYBARS <= balanceTinybars;
 }
 
 /**

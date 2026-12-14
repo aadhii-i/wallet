@@ -18,6 +18,7 @@ import {
   walletModeForRoute,
 } from '@/lib/wallet-navigation';
 import { sharedLocation } from '@/lib/shared-navigation';
+import { connectionsEnabled } from '@/lib/dapp';
 
 export interface NavItem {
   href: string;
@@ -31,6 +32,9 @@ export interface NavItem {
 /** Data-driven navigation (spec §7.3): enabling Web3 later changes one field. */
 export const NAV: NavItem[] = [
   { href: '/home', label: 'Home', icon: Home, status: 'live', mobile: true },
+  ...(connectionsEnabled
+    ? [{ href: '/web3', label: 'Web3', icon: ClipboardCheck, status: 'live' as const, mobile: false }]
+    : []),
   {
     href: '/assets',
     label: 'Assets',

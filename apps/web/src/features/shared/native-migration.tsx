@@ -658,7 +658,7 @@ function MigrationAttemptReview({
           const api = await getApi(),
             ctx = policy.context;
           if (intent.chain === 'bitcoin')
-            await api.postBitcoinShared(
+            await api.postBitcoinMigrationRecord(
               ctx.walletId,
               ctx.accountId,
               ctx.keygenId,

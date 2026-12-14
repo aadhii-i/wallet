@@ -1,4 +1,5 @@
 /** Native Bitcoin shared custody. Private material stays in this worker module. */
+import { createBitcoinChannel } from './bitcoin-channel';
 import {
   type HDKeyring,
   type ConfirmationRegistry,
@@ -12,8 +13,10 @@ import {
   bitcoinWireText,
   bitcoinWireBytes,
   signBitcoinEnrollment,
+  bitcoinEnrollmentConsent,
   sharedBitcoinMessage,
   signSharedBitcoin,
+  reviewSharedBitcoin,
   finalizeSharedBitcoin,
   verifyBitcoinApproval,
   psbtOutpoints,
@@ -29,6 +32,7 @@ import {
 import {
   QdParty,
   decodeKeyShare,
+  masterKeyFingerprint,
   encodePublicKey,
   encodeRound1,
   encodeRound2,
@@ -38,7 +42,8 @@ import {
   type KeyShare,
 } from '@qd/qd-crypto';
 import { openKv } from './idb';
-import { ledgerState, recordDiscovery, reserveBitcoin, type BitcoinLedger } from './bitcoin-ledger';
+import { privateBitcoinKv } from './bitcoin-private';
+import { BITCOIN_GAP, BITCOIN_SCAN_LIMIT, ledgerState, recordDiscovery, reserveBitcoin, type BitcoinLedger } from './bitcoin-ledger';
 import type { VaultOps } from './vault-protocol';
 
 export interface BitcoinSharedRecord {
@@ -51,9 +56,52 @@ export interface BitcoinSharedRecord {
   status: 'pending' | 'submitted' | 'confirmed';
 }
 export interface BitcoinSharedState extends BitcoinLedger {
+  offers?: Record<string, string>;
+  peerReceive?: Record<string,number>;
+  receiveNext?: number;
+  receiveUsed?: number;
   records?: Record<string, BitcoinSharedRecord>;
 }
+
+function changeOffers(state: BitcoinSharedState) {
+  const offers = state.offers ?? {};
+  if (typeof offers !== 'object' || Array.isArray(offers)) throw Error('Invalid change offers');
+  for (const [i, digest] of Object.entries(offers))
+    if (!/^(0|[1-9][0-9]{0,3})$/.test(i) || typeof digest !== 'string' || !/^[a-f0-9]{64}$/.test(digest))
+      throw Error('Invalid change offer');
+  return offers;
+}
+
+function changeCandidate(state: BitcoinSharedState, party: number, count: number) {
+  const offers = changeOffers(state);
+  let i = state.next;
+  while (i < BITCOIN_SCAN_LIMIT && i <= state.highestUsed + BITCOIN_GAP) {
+    if (i % count === party - 1 && !offers[i]) return i;
+    i++;
+  }
+  return null;
+}
+
+// Legacy proposals can still use any fresh index within the recovery window.
+function reserveShared(state: BitcoinSharedState, p: SharedBitcoinProposal, points: string[], message: string) {
+  const i = p.changeIndex;
+  if (i !== null) {
+    const owner = changeOffers(state)[i];
+    if (i < state.next || (owner && owner !== message)) throw Error('Stale or conflicting Bitcoin change');
+  }
+  return reserveBitcoin({ ...state, next: i ?? state.next }, p.id, points, i ?? undefined, !!p.migration) as BitcoinSharedState;
+}
+
+function receiveState(state: BitcoinSharedState) {
+  const next = state.receiveNext ?? 1, used = state.receiveUsed ?? -1;
+  if (!Number.isSafeInteger(next) || next < 1 || next > BITCOIN_SCAN_LIMIT ||
+      !Number.isSafeInteger(used) || used < -1 || used >= next || next > used + BITCOIN_GAP + 1)
+    throw Error('Invalid Bitcoin receive cursor');
+  return { next, used };
+}
 type Deps = {
+  channelKey: () => Uint8Array;
+  policyKey: () => Uint8Array;
   kv?: ReturnType<typeof openKv>;
   unlocked: () => { keyring: HDKeyring; confirmations: ConfirmationRegistry };
   store: QdShareStore;
@@ -67,7 +115,9 @@ type Names = Extract<keyof VaultOps, `btcShared${string}`>;
 type Handlers = { [K in Names]: (args: VaultOps[K]['req']) => Promise<VaultOps[K]['res']> };
 const fromHexBytes = (value: string) => Uint8Array.from(value.match(/.{2}/g) ?? [], (b) => parseInt(b, 16));
 export function createBitcoinWorker(deps: Deps) {
-  const btcKv = deps.kv ?? openKv('qd-bitcoin');
+  const btcKv = privateBitcoinKv(deps.kv ?? openKv('qd-bitcoin'), deps.policyKey);
+  const channel = createBitcoinChannel(btcKv,deps.channelKey,()=>deps.unlocked().confirmations);
+  const liveApprovals = new Map<string,string>();
   const bitcoinParties = new Map<
     string,
     { party: QdParty; key: KeyShare; message: string; expiresAt: number; stage: 1 | 2 }
@@ -106,8 +156,11 @@ export function createBitcoinWorker(deps: Deps) {
     }
     const { keyring } = deps.unlocked(),
       id = bitcoinPolicyId(policy);
-    if (pinned && !(await btcKv.get(bitcoinPolicyKey(id))))
-      throw new Error('Compare and confirm the Bitcoin policy safety number first');
+    if (pinned) {
+      const local = await btcKv.get<BitcoinSharedPolicy>(bitcoinPolicyKey(id));
+      if (!local || bitcoinPolicyId(local) !== id)
+        throw new Error('Compare and confirm the Bitcoin policy safety number first');
+    }
     const slot = pinned ? `bitcoin:${id}` : policy.context.walletId;
     const info = await deps.store.shareInfo(slot);
     if (
@@ -139,9 +192,10 @@ export function createBitcoinWorker(deps: Deps) {
     return { id, info, party, key, member };
   }
   async function requireBitcoinApproval(policy: BitcoinSharedPolicy, proposal: SharedBitcoinProposal): Promise<string> {
+    reviewSharedBitcoin(policy, proposal);
     const message = Array.from(sharedBitcoinMessage(policy, proposal), (b) => b.toString(16).padStart(2, '0')).join('');
     const saved = (await btcKv.get<BitcoinSharedState>(bitcoinSharedLedger(proposal.policyId)))?.records?.[proposal.id];
-    if (saved?.message !== message || !saved.consent)
+    if (saved?.message !== message || !saved.consent || liveApprovals.get(message) !== saved.consent.nonce)
       throw new Error('Review and approve this Bitcoin proposal on this device');
     return message;
   }
@@ -164,6 +218,7 @@ export function createBitcoinWorker(deps: Deps) {
           version: 1,
           policy,
           info: m.info,
+          channelDigest:await channel.anchor({context:policy.context,participant:m.info.participantId}),
           share: bitcoinWireText(bytes),
           state,
           sids: await deps.usedSids(),
@@ -179,7 +234,7 @@ export function createBitcoinWorker(deps: Deps) {
    * Validates and installs a recovery backup's plaintext for policyId, whether
    * it came from a password backup or a phrase escrow (ADR 0025). Wipes plain.
    */
-  async function importPlain(policyId: string, plain: Uint8Array) {
+  async function importPlain(policyId: string, plain: Uint8Array, expectedWallet?: string) {
     let bytes: Uint8Array | undefined, key: KeyShare | undefined;
     try {
       const data = JSON.parse(new TextDecoder().decode(plain)) as {
@@ -187,6 +242,7 @@ export function createBitcoinWorker(deps: Deps) {
         policy: BitcoinSharedPolicy;
         info: ShareInfo;
         share: string;
+        channelDigest?:string;
         state: BitcoinSharedState;
         sids: string[];
       };
@@ -194,6 +250,7 @@ export function createBitcoinWorker(deps: Deps) {
         member = data.policy.members.find((m) => m.partyIndex === data.info.partyIndex);
       if (
         data.version !== 1 ||
+        (expectedWallet !== undefined && data.policy.context.walletId !== expectedWallet) ||
         id !== policyId ||
         !member ||
         member.participantId !== data.info.participantId ||
@@ -211,12 +268,13 @@ export function createBitcoinWorker(deps: Deps) {
       bytes = bitcoinWireBytes(data.share);
       key = decodeKeyShare(bytes);
       if (
-        key.index !== data.info.partyIndex ||
+        key.index !== data.info.partyIndex || bytesToHex(masterKeyFingerprint(key)) !== data.info.fingerprint ||
         bitcoinWireText(encodePublicKey(new QdParty(key).publicKey(data.policy.derivationIndex))) !==
           data.policy.raccoonPublicKey
       )
         throw new Error('Recovered Raccoon share does not match this Bitcoin policy');
       const state = ledgerState(data.state) as BitcoinSharedState;
+      changeOffers(state);
       if (Object.keys(state.records ?? {}).length > 1000 || Object.keys(state.reservations).length > 100000)
         throw new Error('Bitcoin recovery metadata is oversized');
       for (const [recordId, r] of Object.entries(state.records ?? {})) {
@@ -258,12 +316,16 @@ export function createBitcoinWorker(deps: Deps) {
           throw new Error('Invalid recovered coin reservation');
       // Validate everything before installing the share. Atomic cursor/reservation
       // merge is conservative across tabs. Import never revives an old consent.
+      if(data.channelDigest!==undefined)
+        await channel.anchor({context:data.policy.context,participant:data.info.participantId},data.channelDigest);
       await deps.mergeSids(data.sids);
       await btcKv.update<BitcoinSharedState>(bitcoinSharedLedger(id), (previous) => {
         const current = ledgerState(previous) as BitcoinSharedState;
         for (const [point, owner] of Object.entries(state.reservations))
           if (current.reservations[point] && current.reservations[point] !== owner)
             throw new Error('Recovery conflicts with a local signed payment');
+        for (const [i, digest] of Object.entries(changeOffers(current)))
+          if (state.offers?.[i] && state.offers[i] !== digest) throw Error('Conflicting recovered change offers');
         const records: Record<string, BitcoinSharedRecord> = Object.fromEntries(
           Object.entries(state.records ?? {}).map(([key, record]) => [
             key,
@@ -273,10 +335,22 @@ export function createBitcoinWorker(deps: Deps) {
         for (const [key, record] of Object.entries(current.records ?? {})) {
           if (records[key] && records[key]!.message !== record.message)
             throw new Error('Recovery proposal conflicts with local history');
-          records[key] = record;
+          const restored = records[key];
+          if (restored?.final && record.final && restored.final.raw !== record.final.raw)
+            throw Error('Recovery conflicts with finalized payment');
+          if (restored?.partial && record.partial && restored.partial !== record.partial)
+            throw Error('Recovery conflicts with native signature');
+          records[key] = restored ? { ...record, consent: undefined,
+            final: record.final ?? restored.final, partial: record.partial ?? restored.partial,
+            approval: record.approval ?? restored.approval } : record;
         }
         return {
           ...current,
+          offers: { ...state.offers, ...changeOffers(current) },
+          peerReceive: Object.fromEntries(data.policy.members.map(({partyIndex:i})=>[i,
+            Math.max(current.peerReceive?.[i]??-1,state.peerReceive?.[i]??-1)])),
+          receiveNext: Math.max(receiveState(current).next, receiveState(state).next),
+          receiveUsed: Math.max(receiveState(current).used, receiveState(state).used),
           next: Math.max(current.next, state.next),
           highestUsed: Math.max(current.highestUsed, state.highestUsed),
           reservations: { ...state.reservations, ...current.reservations },
@@ -286,7 +360,8 @@ export function createBitcoinWorker(deps: Deps) {
       });
       await deps.store.putBitcoinArchive(id, data.info, bytes);
       await btcKv.set(bitcoinPolicyKey(id), data.policy);
-      return { policy: data.policy };
+      liveApprovals.clear();
+      return { policyId: id };
     } finally {
       if (key) clearBitcoinKey(key);
       if (bytes) wipe(bytes);
@@ -294,7 +369,65 @@ export function createBitcoinWorker(deps: Deps) {
     }
   }
   const handlers: Handlers = {
-    async btcSharedEnroll({ context, participantId, derivationIndex }) {
+    async btcSharedDirectory(req) {
+      if(req.confirmation) {
+        deps.requireShares();
+        const c=req.context;
+        const active=await deps.store.shareInfo(c.walletId);
+        const archived=(await listPolicies()).find(p=>p.context.walletId===c.walletId &&
+          p.context.accountId===c.accountId && p.context.keygenId===c.keygenId &&
+          p.context.membershipVersion===c.membershipVersion);
+        const info=archived ? await deps.store.shareInfo('bitcoin:'+bitcoinPolicyId(archived)) : active;
+        if (!info || info.participantId!==req.participant || info.keygenId!==c.keygenId ||
+            info.membershipVersion!==c.membershipVersion || info.parties!==req.peers?.length ||
+            (archived && !archived.members.every(m=>req.peers!.some(p=>p.id===m.participantId))))
+          throw Error('Private roster does not match local Bitcoin membership');
+      }
+      return channel.directory(req);
+    },
+    btcSharedSeal: channel.seal,
+    btcSharedOpen: channel.open,
+    async btcSharedAllocations({policy,events}) {
+      const m=await bitcoinMaterial(policy);
+      try {
+        const participant=m.info.participantId;
+        if(events.length>512) throw Error("Too many Bitcoin allocations");
+        let receive=-1;
+        const peerReceive:Record<string,number>={};
+        const offers:Record<string,string>={};
+        for (const {route,packet} of events) {
+          const author=policy.members.find(member=>member.participantId===route.from);
+          if(route.kind!=='allocation' || !author) throw Error('Invalid allocation sender');
+          const v=await channel.open({context:policy.context,participant,route,packet}) as
+            {policyId:string;branch:number;index:number;message?:string};
+          if(v.policyId!==m.id || !Number.isSafeInteger(v.index) || v.index<0 || v.index>=BITCOIN_SCAN_LIMIT ||
+             (v.branch!==0 && v.branch!==1) || (v.index-(1-v.branch))%policy.members.length!==author.partyIndex-1)
+            throw Error('Invalid participant allocation');
+          if(v.branch===0) {
+            peerReceive[author.partyIndex]=Math.max(peerReceive[author.partyIndex]??-1,v.index);
+            if(route.from===participant) receive=Math.max(receive,v.index);
+          }
+          else {
+            if(!v.message || !/^[a-f0-9]{64}$/.test(v.message) || (offers[v.index] && offers[v.index]!==v.message))
+              throw Error('Conflicting change announcements');
+            offers[v.index]=v.message;
+          }
+        }
+        if(events.length) await btcKv.update<BitcoinSharedState>(bitcoinSharedLedger(m.id),old=>{
+          const state=ledgerState(old) as BitcoinSharedState;
+          for(const [i,hash] of Object.entries(offers))
+            if(state.offers?.[i] && state.offers[i]!==hash) throw Error('Conflicting local change reservation');
+          for(const [party,index] of Object.entries(state.peerReceive??{}))
+            peerReceive[party]=Math.max(peerReceive[party]??-1,index);
+          const next={...state,peerReceive,receiveNext:Math.max(receiveState(state).next,receive+1),offers:{...state.offers,...offers}};
+          receiveState(next);
+          return next;
+        });
+        return events.length;
+      } finally {clearBitcoinKey(m.key);}
+    },
+    async btcSharedEnroll({ context, participantId, derivationIndex, confirmation }) {
+      deps.unlocked().confirmations.consume(confirmation, bitcoinEnrollmentConsent(context, participantId, derivationIndex));
       const { keyring } = deps.unlocked();
       deps.requireShares();
       deps.touch();
@@ -345,20 +478,53 @@ export function createBitcoinWorker(deps: Deps) {
         clearBitcoinKey(material.key);
       }
     },
-    async btcSharedPlan({ policy, highestUsed }) {
+    async btcSharedPlan({ policy, highestUsed, receiveUsed, issueReceive }) {
       const material = await bitcoinMaterial(policy);
       try {
         const key = bitcoinSharedLedger(material.id);
-        const state =
-          highestUsed === undefined
-            ? ledgerState(await btcKv.get<BitcoinLedger>(key))
-            : await btcKv.update<BitcoinLedger>(key, (value) => recordDiscovery(value, highestUsed));
-        return { next: state.next, unavailable: Object.keys(state.reservations) };
+        let issued: number | undefined;
+        const state = highestUsed === undefined && receiveUsed === undefined && !issueReceive
+          ? ledgerState(await btcKv.get<BitcoinSharedState>(key)) as BitcoinSharedState
+          : await btcKv.update<BitcoinSharedState>(key, value => {
+            const current = ledgerState(value) as BitcoinSharedState;
+            const prior = receiveState(current);
+            if (receiveUsed !== undefined && (!Number.isSafeInteger(receiveUsed) || receiveUsed < -1 ||
+                receiveUsed >= BITCOIN_SCAN_LIMIT)) throw Error('Invalid receive discovery');
+            const used = Math.max(prior.used, receiveUsed ?? -1);
+            let next = Math.max(prior.next, used + 1);
+            if (issueReceive) {
+              // Reserve index zero for historical deposits and migration. Separate participant lanes.
+              while ((next - 1) % policy.members.length !== material.info.partyIndex - 1) next++;
+              if (next >= BITCOIN_SCAN_LIMIT || next > used + BITCOIN_GAP)
+                throw Error('Receive gap full. Wait for an issued address to receive funds and refresh.');
+              issued = next++;
+            }
+            return { ...(highestUsed === undefined ? current : recordDiscovery(current, highestUsed)),
+              receiveNext: next, receiveUsed: used };
+          });
+        return { next: state.next, candidate: changeCandidate(state, material.info.partyIndex, policy.members.length), receiveNext: receiveState(state).next, issued, unavailable: Object.keys(state.reservations) };
       } finally {
         clearBitcoinKey(material.key);
       }
     },
+    async btcSharedOffer({ policy, proposal }) {
+      reviewSharedBitcoin(policy, proposal);
+      const i = proposal.changeIndex;
+      if (proposal.version !== 2 || i === null || proposal.migration) throw Error('Expected a fresh change proposal');
+      const message = bytesToHex(sharedBitcoinMessage(policy, proposal));
+      const material = await bitcoinMaterial(policy);
+      try {
+        await btcKv.update<BitcoinSharedState>(bitcoinSharedLedger(material.id), value => {
+          const state = ledgerState(value) as BitcoinSharedState;
+          if (i !== changeCandidate(state, material.info.partyIndex, policy.members.length))
+            throw Error('Change already allocated or outside recovery gap. Refresh before proposing.');
+          return { ...state, offers: { ...state.offers, [i]: message } };
+        });
+        return true;
+      } finally { clearBitcoinKey(material.key); }
+    },
     async btcSharedApprove({ policy, proposal, confirmation }) {
+      reviewSharedBitcoin(policy, proposal);
       const material = await bitcoinMaterial(policy);
       try {
         const message = Array.from(sharedBitcoinMessage(policy, proposal), (b) => b.toString(16).padStart(2, '0')).join(
@@ -374,6 +540,11 @@ export function createBitcoinWorker(deps: Deps) {
         await btcKv.update<BitcoinSharedState>(bitcoinSharedLedger(material.id), (previous) => {
           const state = ledgerState(previous) as BitcoinSharedState,
             old = state.records?.[proposal.id];
+          if (proposal.changeIndex !== null && !old?.partial && !old?.final) {
+            const owner = changeOffers(state)[proposal.changeIndex];
+            if (proposal.changeIndex < state.next || (owner && owner !== message))
+              throw Error('Stale or conflicting Bitcoin change');
+          }
           if (old) {
             if (old.message !== message) throw new Error('Proposal identifier already used; create a fresh proposal');
             if (old.consent) {
@@ -390,6 +561,8 @@ export function createBitcoinWorker(deps: Deps) {
             records: { ...state.records, [proposal.id]: { proposal, message, consent, status: 'pending' } },
           };
         });
+        deps.unlocked();
+        liveApprovals.set(message, consent.nonce);
         return { message, ...consent };
       } finally {
         clearBitcoinKey(material.key);
@@ -403,8 +576,27 @@ export function createBitcoinWorker(deps: Deps) {
         stateKey = `${bitcoinPolicyKey(proposal.policyId)}|${proposal.id}|${sid}`;
       if (proposal.version !== 2 || !consent || consents.find((c) => c.from === consent.from)?.nonce !== consent.nonce)
         throw new Error('Bitcoin signer consent randomness mismatch');
-      const cached = await btcKv.get<{ from: number; payload: string }>(`bitcoin-round|${stateKey}|${round}`);
-      if (cached) return cached;
+      if (![1, 2, 3].includes(round) || inputs.length !== (round === 1 ? 0 : proposal.active.length))
+        throw Error('Unexpected Bitcoin signing round or participant count');
+      const transcript = round === 1 ? [] : proposal.active.map(from => {
+        const found = inputs.filter(input => input.from === from);
+        if (found.length !== 1 || typeof found[0]!.payload !== 'string') throw Error('Incomplete Raccoon round');
+        return found[0]!.payload;
+      });
+      const digest = bytesToHex(new Uint8Array(await crypto.subtle.digest('SHA-256',
+        new TextEncoder().encode(JSON.stringify([sid, round, transcript])))));
+      type StoredRound = { from: number; payload: string; digest: string };
+      const roundKey = (n: number) => `bitcoin-round|${stateKey}|${n}`;
+      if (round !== 1) {
+        const mine = await btcKv.get<StoredRound>(roundKey(round - 1));
+        if (!mine || mine.from !== consent.from || mine.payload !== transcript[proposal.active.indexOf(consent.from)])
+          throw Error('Coordinator changed this device’s prior Bitcoin round');
+      }
+      const cached = await btcKv.get<StoredRound>(roundKey(round));
+      if (cached) {
+        if (cached.digest !== digest || cached.from !== consent.from) throw Error('Bitcoin round transcript changed');
+        return { from: cached.from, payload: cached.payload };
+      }
       const material = await bitcoinMaterial(policy);
       const index = material.info.partyIndex;
       if (!proposal.active.includes(index)) {
@@ -429,18 +621,14 @@ export function createBitcoinWorker(deps: Deps) {
             stage: 1,
           });
           const result = { from: index, payload: bitcoinWireText(encodeRound1(output)) };
-          await btcKv.set(`bitcoin-round|${stateKey}|${round}`, result);
+          await btcKv.set(roundKey(round), { ...result, digest });
           return result;
         }
         clearBitcoinKey(material.key);
         const state = bitcoinParties.get(stateKey);
         if (!state || state.message !== message || state.stage !== round - 1)
           throw new Error('Bitcoin signing state was lost; start a fresh proposal');
-        const ordered = proposal.active.map((from) => {
-          const found = inputs.filter((input) => input.from === from);
-          if (found.length !== 1) throw new Error('Incomplete Raccoon round');
-          return bitcoinWireBytes(found[0]!.payload);
-        });
+        const ordered = transcript.map(bitcoinWireBytes);
         if (round === 2) {
           const output = state.party.round2(
             fromHexBytes(sid),
@@ -448,7 +636,7 @@ export function createBitcoinWorker(deps: Deps) {
           );
           state.stage = 2;
           const result = { from: index, payload: bitcoinWireText(encodeRound2(output, proposal.active)) };
-          await btcKv.set(`bitcoin-round|${stateKey}|${round}`, result);
+          await btcKv.set(roundKey(round), { ...result, digest });
           return result;
         }
         const output = state.party.round3(
@@ -458,7 +646,7 @@ export function createBitcoinWorker(deps: Deps) {
         const result = { from: index, payload: bitcoinWireText(encodeRound3(output)) };
         bitcoinParties.delete(stateKey);
         clearBitcoinKey(state.key);
-        await btcKv.set(`bitcoin-round|${stateKey}|${round}`, result);
+        await btcKv.set(roundKey(round), { ...result, digest });
         return result;
       } catch (error) {
         const state = bitcoinParties.get(stateKey);
@@ -471,29 +659,24 @@ export function createBitcoinWorker(deps: Deps) {
       }
     },
     async btcSharedNativeSign({ policy, proposal, approval }) {
-      await requireBitcoinApproval(policy, proposal);
+      const message = await requireBitcoinApproval(policy, proposal);
       const material = await bitcoinMaterial(policy);
       try {
         verifyBitcoinApproval(policy, proposal, approval);
-        const previous = (await btcKv.get<BitcoinSharedState>(bitcoinSharedLedger(material.id)))?.records?.[proposal.id]
-          ?.partial;
-        if (previous) return { partial: previous, from: material.info.partyIndex };
         let partial = '';
         const points = psbtOutpoints(proposal.psbt),
           ledgerKey = bitcoinSharedLedger(material.id);
         await btcKv.update<BitcoinSharedState>(ledgerKey, (value) => {
           const previous = ledgerState(value) as BitcoinSharedState;
-          if (previous.records?.[proposal.id]?.partial) {
-            partial = previous.records[proposal.id]!.partial!;
+          const local = previous.records?.[proposal.id];
+          if (!local?.consent || local.message !== message || local.consent.from !== material.info.partyIndex ||
+              liveApprovals.get(message) !== local.consent.nonce) throw Error('Review this Bitcoin payment again');
+          if (local.partial) {
+            verifySavedBitcoinPartial(policy,proposal,local.partial,material.info.partyIndex);
+            partial = local.partial;
             return previous;
           }
-          const state = reserveBitcoin(
-            previous,
-            proposal.id,
-            points,
-            proposal.changeIndex ?? undefined,
-            !!proposal.migration,
-          ) as BitcoinSharedState;
+          const state = reserveShared(previous, proposal, points, message);
           const record = state.records?.[proposal.id];
           if (!record?.consent) throw new Error('Missing local Bitcoin approval');
           partial = signSharedBitcoin(policy, proposal, approval, material.info.partyIndex, (branch, index, fn) =>
@@ -513,21 +696,16 @@ export function createBitcoinWorker(deps: Deps) {
     async btcSharedFinalize({ policy, proposal, approval, partials }) {
       const material = await bitcoinMaterial(policy);
       try {
-        await requireBitcoinApproval(policy, proposal);
+        const message = await requireBitcoinApproval(policy, proposal);
         const finalized = finalizeSharedBitcoin(policy, proposal, approval, partials);
         await btcKv.update<BitcoinSharedState>(bitcoinSharedLedger(material.id), (previous) => {
           let state = ledgerState(previous) as BitcoinSharedState;
           const record = state.records?.[proposal.id],
             points = psbtOutpoints(proposal.psbt);
-          if (!record?.consent) throw new Error('Missing local Bitcoin approval');
+          if (!record?.consent || record.message !== message || liveApprovals.get(message) !== record.consent.nonce)
+            throw new Error('Review this Bitcoin payment again');
           if (!points.every((point) => state.reservations[point] === proposal.id))
-            state = reserveBitcoin(
-              state,
-              proposal.id,
-              points,
-              proposal.changeIndex ?? undefined,
-              !!proposal.migration,
-            ) as BitcoinSharedState;
+            state = reserveShared(state, proposal, points, record.message);
           return { ...state, records: { ...state.records, [proposal.id]: { ...record, final: finalized, approval } } };
         });
         return finalized;
@@ -538,7 +716,12 @@ export function createBitcoinWorker(deps: Deps) {
     async btcSharedStatus({ policy }) {
       const m = await bitcoinMaterial(policy);
       try {
-        return ledgerState(await btcKv.get<BitcoinSharedState>(bitcoinSharedLedger(m.id))) as BitcoinSharedState;
+        const state = ledgerState(await btcKv.get<BitcoinSharedState>(bitcoinSharedLedger(m.id))) as BitcoinSharedState;
+        const records = Object.fromEntries(Object.entries(state.records ?? {}).map(([id, record]) => {
+          const { amount, recipient } = record.proposal;
+          return [id, { proposal: { id, amount, recipient }, status: record.status }];
+        }));
+        return { next: state.next, reservations: state.reservations, records };
       } finally {
         clearBitcoinKey(m.key);
       }
@@ -592,12 +775,13 @@ export function createBitcoinWorker(deps: Deps) {
         wipe(plain);
       }
     },
-    async btcSharedImport({ backup, password }) {
+    async btcSharedImport({ backup, password, walletId }) {
+      if (!walletId) throw Error("Select a shared wallet before importing");
       deps.unlocked();
       deps.requireShares();
       deps.touch();
       const plain = await deps.store.openBitcoinBackup(backup, password);
-      return importPlain(backup.policyId, plain);
+      return importPlain(backup.policyId, plain, walletId);
     },
   };
   return {
@@ -605,6 +789,8 @@ export function createBitcoinWorker(deps: Deps) {
     /** ADR 0025 policy escrow: the same plaintext and validation as the password backups. */
     escrow: { exportPlain, importPlain, listPolicies },
     lock() {
+      channel.lock();
+      liveApprovals.clear();
       for (const state of bitcoinParties.values()) clearBitcoinKey(state.key);
       bitcoinParties.clear();
     },

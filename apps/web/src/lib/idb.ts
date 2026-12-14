@@ -24,6 +24,23 @@ export function openKv(dbName: string, store = 'kv') {
   };
 
   return {
+    /** One durable transaction. Abort even when the second put throws synchronously. */
+    atomicSet: async (entries: readonly (readonly [string, unknown])[]): Promise<void> => {
+      const d = await db();
+      return new Promise<void>((resolve, reject) => {
+        const t = d.transaction(store, 'readwrite', { durability: 'strict' });
+        let failure: unknown;
+        t.oncomplete = () => resolve();
+        t.onabort = () => reject(failure ?? t.error ?? new Error('Storage transaction aborted'));
+        try {
+          const records = t.objectStore(store);
+          for (const [key, value] of entries) records.put(value, key);
+        } catch (error) {
+          failure = error;
+          t.abort();
+        }
+      });
+    },
     /** Read-modify-write in one transaction, serialized across tabs/workers. */
     update: async <T>(key: string, change: (value: T | undefined) => T): Promise<T> => {
       const d = await db();

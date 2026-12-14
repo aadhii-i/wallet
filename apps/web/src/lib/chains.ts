@@ -6,6 +6,7 @@ import {
   type BitcoinNetwork,
   type BlockchainAdapter,
   type EvmNetwork,
+  type Asset,
   type HederaNetwork,
 } from '@qd/blockchain';
 import { BitcoinAdapter } from '@qd/bitcoin';
@@ -31,8 +32,8 @@ const btcCache = new Map<string, BitcoinAdapter>();
  * proxy (provider keys stay server-side). A user-configured custom RPC bypasses
  * our backend entirely (spec §25.5).
  */
-export function getEvmAdapter(networkId: string, customRpc?: string): EvmAdapter {
-  const key = `${networkId}|${customRpc ?? ''}`;
+export function getEvmAdapter(networkId: string, customRpc?: string, extraAssets: readonly Asset[] = []): EvmAdapter {
+  const key = JSON.stringify([networkId, customRpc, extraAssets]);
   let a = evmCache.get(key);
   if (!a) {
     const network = registry.require(networkId);
@@ -45,7 +46,7 @@ export function getEvmAdapter(networkId: string, customRpc?: string): EvmAdapter
             return proxyRequest(api, network.chainId)(args);
           },
         }, { retryCount: 0 });
-    a = new EvmAdapter({ network: network as EvmNetwork, transport, nonceTracker });
+    a = new EvmAdapter({ network: network as EvmNetwork, transport, nonceTracker, extraAssets });
     evmCache.set(key, a);
   }
   return a;

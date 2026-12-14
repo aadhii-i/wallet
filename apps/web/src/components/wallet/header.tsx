@@ -4,7 +4,7 @@ import { AnimatePresence, motion } from 'motion/react';
 import { ChevronDown, Lock, MoreVertical, QrCode, Shield } from 'lucide-react';
 import { useRouter } from 'next/navigation';
 import { useAccountAddress, useNetwork } from '@/lib/hooks';
-import { useSelectedAccount, useSession } from '@/lib/store';
+import { toast, useSelectedAccount, useSession } from '@/lib/store';
 import { vault } from '@/lib/vault-client';
 import { Identicon, CopyButton, shortAddress } from '../ui/identity';
 import { AccountSheet } from './account-sheet';
@@ -90,8 +90,13 @@ export function WalletHeader() {
                   icon={<Lock size={18} />}
                   onClick={async () => {
                     setMenu(false);
-                    await vault.call('lock');
-                    useSession.getState().set({ status: 'locked' });
+                    try {
+                      await vault.call('lock');
+                    } catch {
+                      toast.error('This tab is locked', 'Could not confirm the lock in other tabs. Close them manually.');
+                    } finally {
+                      useSession.getState().set({ status: 'locked' });
+                    }
                   }}
                 >
                   Lock wallet

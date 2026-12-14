@@ -3,15 +3,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 const PASSWORD = 'Correct-Horse-42';
-// Published BIP-39 test vectors, one per viewport: since ADR 0025 restoring a
-// phrase that already has an account joins that account (with the shared
-// wallets an earlier run created), so each run needs its own phrase.
-// No public-network funding or transfers.
-const PHRASES: Record<string, string> = {
-  laptop: 'abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about',
-  phone: 'letter advice cage absurd amount doctor acoustic avoid letter advice cage above',
-  'small phone': 'zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo wrong',
-};
+// Isolate every project and retry on the disposable local backend.
+import { generateMnemonic } from '../../../packages/wallet-core/src/mnemonic/index';
 
 const modeSwitch = (page: Page) => page.getByRole('navigation', { name: 'Wallet type', exact: true });
 const mainLink = (page: Page, name: string) =>
@@ -76,7 +69,7 @@ for (const viewport of [
     const errors: string[] = [];
     page.on('pageerror', (error) => errors.push(error.message));
     try {
-      await restore(page, PHRASES[viewport.name]!);
+      await restore(page, generateMnemonic(128));
       await expect(
         modeSwitch(page).getByRole('link', {
           name: 'Individual Wallet',

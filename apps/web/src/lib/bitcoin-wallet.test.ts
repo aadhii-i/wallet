@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { BitcoinDataSource } from '@qd/bitcoin';
-import { bitcoinWalletScope } from './bitcoin-wallet';
+import { bitcoinWalletScope, scanBitcoinBranch } from './bitcoin-wallet';
 
 let next = 0;
 vi.mock('./vault-client', () => ({
@@ -76,6 +76,21 @@ describe('Bitcoin change discovery', () => {
     next = 1;
     const result = await scope.discover();
     expect(result.addresses.map((a) => a.address)).toContain('change-0');
-    expect(used).toHaveBeenCalledTimes(40);
+    expect(used).toHaveBeenCalledTimes(41);
+  });
+  it('continues past the first 20 receive indexes and stops after a full gap', async () => {
+    const found: number[] = [];
+    const used = vi.fn(async (i: number) => [19, 38].includes(i));
+    expect(await scanBitcoinBranch(used, i => found.push(i), () => false)).toBe(true);
+    expect(found).toEqual([19, 38]);
+    expect(used).toHaveBeenLastCalledWith(58);
+    expect(await scanBitcoinBranch(used, () => {}, () => false, 21)).toBe(false);
+    expect(await scanBitcoinBranch(used, () => {}, () => true)).toBe(false);
+  });
+  it('does not count allocated but unused addresses toward the final gap', async () => {
+    next = 20;
+    const scope = bitcoinWalletScope(0,'testnet4','p2tr',source(async address => address === 'change-39'));
+    expect((await scope.discover()).highestUsed).toBe(39);
+    expect(next).toBe(40);
   });
 });

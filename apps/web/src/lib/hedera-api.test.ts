@@ -135,11 +135,20 @@ describe('getHistory', () => {
 
 describe('Hedera mainnet data routing',()=>{
  it('keeps identical account numbers on separate network requests',async()=>{
-  mockHederaBalance.mockResolvedValue({tinybars:'9007199254740993'});
+  mockHederaBalance.mockResolvedValue({accountId:'0.0.123',tinybars:'9007199254740993'});
   const main=createHederaDataSource('0.0.123','mainnet');
   expect(await main.getBalance()).toBe(9007199254740993n);
   expect(mockHederaBalance).toHaveBeenCalledWith('0.0.123','mainnet');
   await createHederaDataSource('0.0.123','testnet').getBalance();
   expect(mockHederaBalance).toHaveBeenLastCalledWith('0.0.123','testnet');
  });
+});
+it('rejects wrong accounts, unsafe numeric balances and mixed ledgers', async () => {
+  const source = createHederaDataSource('0.0.123', 'mainnet');
+  mockHederaBalance.mockResolvedValue({ accountId: '0.0.124', tinybars: 1 });
+  await expect(source.getBalance()).rejects.toThrow(/account mismatch/);
+  mockHederaBalance.mockResolvedValue({ accountId: '0.0.123', tinybars: 2 ** 53 });
+  await expect(source.getBalance()).rejects.toThrow(/tinybar/);
+  mockHederaHistory.mockResolvedValue({ items: [sampleItem] });
+  await expect(source.getHistory()).rejects.toThrow(/network mismatch/);
 });

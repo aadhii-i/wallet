@@ -42,6 +42,7 @@ export function BitcoinRecovery({
   const qc = useQueryClient(),
     scope = ['bitcoin-shared-recovery', walletId, policy?.context.accountId, policy?.context.keygenId];
   const saved = useQuery({
+    gcTime: 0,
     queryKey: [...scope, 'saved'],
     enabled: enabled && !!policy,
     queryFn: () => vault.call('btcSharedStatus', { policy: policy! }),
@@ -225,11 +226,7 @@ export function BitcoinRecovery({
             void run(async () => {
               const pw = password;
               setPassword('');
-              const result = await vault.call('btcSharedImport', { backup: backup!, password: pw });
-              if (result.policy.context.walletId !== walletId) {
-                setNote('Backup restored for another shared wallet. Open that wallet to continue.');
-                return;
-              }
+              await vault.call('btcSharedImport', { backup: backup!, password: pw, walletId });
               setNote(
                 'Bitcoin share restored. Confirm the matching policy and reconcile saved payments before new spending.',
               );
@@ -257,6 +254,7 @@ function BitcoinSharedHistory({ policy }: { policy: BitcoinSharedPolicy }) {
   const [cursors, setCursors] = useState<(string | undefined)[]>([undefined]),
     cursor = cursors[cursors.length - 1];
   const history = useQuery({
+    gcTime: 0,
     queryKey: [
       'bitcoin-shared-history',
       policy.context.walletId,

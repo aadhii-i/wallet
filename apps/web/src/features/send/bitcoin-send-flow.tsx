@@ -3,9 +3,10 @@ import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'r
 import { useRouter } from 'next/navigation';
 import { AnimatePresence, motion } from 'motion/react';
 import { ArrowLeft, Check, ClipboardPaste, X } from 'lucide-react';
-import { useQueryClient } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   AmountParseError,
+  WalletError,
   formatDisplay,
   formatUnits,
   formatUsdCents,
@@ -29,7 +30,7 @@ import {
   type RiskFinding,
 } from '@qd/transaction';
 import type { ConfirmationToken } from '@qd/wallet-core';
-import { useAccountAddress, useBitcoinAdapter, usePrices, useValuedHoldings, type ValuedHolding } from '@/lib/hooks';
+import { useAccountAddress, useBitcoinAdapter, usePrices, useValuedHoldings } from '@/lib/hooks';
 import { useMeta, useSelectedAccount, toast } from '@/lib/store';
 import { vault } from '@/lib/vault-client';
 import { Button } from '@/components/ui/button';
@@ -40,6 +41,7 @@ import { NetworkDot } from '@/components/wallet/network-sheet';
 import { stepVariants, t } from '@/components/ui/motion';
 import { ErrorPanel, ReviewRow, RiskList, StatusView, tierLabel } from './send-flow';
 import { BitcoinSavedPayments } from './bitcoin-saved-payments';
+import { bitcoinGuard, withBitcoinSubmission } from '@/lib/bitcoin-submission';
 import { useBitcoinReadiness } from '@/lib/use-bitcoin-readiness';
 import { checkBitcoinReadiness } from '@/lib/bitcoin-readiness';
 
@@ -61,7 +63,6 @@ export function BitcoinSendFlow({ network }: { network: BitcoinNetwork }) {
   const addressType = useMeta(s => s.btcAddressType);
   const from = useAccountAddress();
   const readiness = useBitcoinReadiness(network.bitcoin.chain);
-  const { valued } = useValuedHoldings(from);
 
   const [step, setStep] = useState<Step>('recipient');
   const [dir, setDir] = useState(1);
@@ -71,7 +72,6 @@ export function BitcoinSendFlow({ network }: { network: BitcoinNetwork }) {
   const [submitting, setSubmitting] = useState(false);
 
   const asset = adapter.listAssets()[0]!;
-  const holding = valued?.find((h) => h.asset.id === asset.id) ?? null;
 
   const go = (next: Step) => {
     setDir(ORDER.indexOf(next) >= ORDER.indexOf(step) ? 1 : -1);
@@ -130,7 +130,6 @@ export function BitcoinSendFlow({ network }: { network: BitcoinNetwork }) {
             <AmountStep
               network={network}
               asset={asset}
-              holding={holding}
               value={amountInput}
               onChange={setAmountInput}
               from={from}
@@ -267,7 +266,6 @@ function RecipientStep({
 function AmountStep({
   network,
   asset,
-  holding,
   value,
   onChange,
   from,
@@ -276,7 +274,6 @@ function AmountStep({
 }: {
   network: BitcoinNetwork;
   asset: Asset;
-  holding: ValuedHolding | null;
   value: string;
   onChange: (v: string) => void;
   from: string;
@@ -287,7 +284,12 @@ function AmountStep({
   const prices = usePrices(asset.priceRef ? [asset.priceRef] : []);
   const price = asset.priceRef ? prices.data?.[asset.priceRef]?.usd : undefined;
   const [maxLoading, setMaxLoading] = useState(false);
-  const balance = holding?.balance ?? null;
+  const summary = useQuery({
+    queryKey: ['bitcoin-input-balances', network.id, from],
+    queryFn: () => adapter.balanceBreakdown(from), refetchInterval: 15000, retry: false,
+  });
+  const coins = summary.isError ? undefined : summary.data;
+  const balance = coins?.confirmedFree ?? null;
   const input = useRef<HTMLInputElement>(null);
 
   useEffect(() => input.current?.focus(), []);
@@ -310,7 +312,7 @@ function AmountStep({
     if (balance === null) return;
     setMaxLoading(true);
     try {
-      const max = await adapter.maxAmount(from);
+      const max = await adapter.maxAmount(from, checkBitcoinAddress(to, network).type);
       // "Max" must leave room for the fee, otherwise the transaction cannot be
       // built at all.
       onChange(max > 0n ? formatUnits(max, asset.decimals) : '0');
@@ -354,15 +356,19 @@ function AmountStep({
 
       <div className="mt-6 flex items-center justify-between rounded-2xl bg-sunken px-4 py-3 text-sm">
         <span className="text-muted">
-          Balance:{' '}
+          Confirmed, unreserved before fees{' '}
           <span className="tabular font-medium text-ink">{balance === null ? '—' : `${formatDisplay(balance, asset.decimals, 8)} ${asset.symbol}`}</span>
         </span>
         <Button size="sm" variant="secondary" onClick={setMax} loading={maxLoading} disabled={balance === null}>
           Max
         </Button>
       </div>
+      {coins ? <p className="mt-2 text-xs text-muted">
+        Listed {formatUnits(coins.total, 8)} BTC · Reserved {formatUnits(coins.reserved, 8)} ·
+        {' '}Pending {formatUnits(coins.pending, 8)} · Known immature {formatUnits(coins.immature, 8)}
+      </p> : summary.isError && <p role="alert">Could not reconcile Bitcoin inputs. Refresh before sending.</p>}
       <div className="mt-auto pt-6">
-        <Button block size="lg" disabled={!parsed || !!error} onClick={onNext}>
+        <Button block size="lg" disabled={!parsed || !!error || balance === null} onClick={onNext}>
           Continue
         </Button>
       </div>
@@ -481,14 +487,20 @@ function ReviewAndSend(props: {
     return p ? formatUsdCents(toUsdCents(value, asset.decimals, p)) : null;
   };
 
+  const submitted = useRef<typeof prepared>(null);
   const confirm = async () => {
-    if (!prepared) return;
+    if (!prepared || submitted.current === prepared) return;
+    submitted.current = prepared;
     dispatch({ type: 'CONFIRM' });
     props.onStatus();
+    const guard = () => bitcoinGuard(network.id, props.accountIndex, prepared.unsigned.addressType, from);
     let signed;
     try {
+      guard();
+      if (!navigator.locks) throw Error('Cross-tab payment lock unavailable');
       await checkBitcoinReadiness(network.bitcoin.chain);
       await adapter.revalidate(prepared.unsigned);
+      guard();
       const sig = await vault.call('sign', {
         account: { id: props.accountApiId ?? `hd-${props.accountIndex}`, hdIndex: props.accountIndex },
         payload: adapter.signingPayload(prepared.unsigned),
@@ -501,8 +513,11 @@ function ReviewAndSend(props: {
       return;
     }
     try {
-      await adapter.revalidate(prepared.unsigned);
-      const hash = await adapter.broadcastTransaction(signed);
+      const hash = await withBitcoinSubmission(network.id, signed.hash, async () => {
+        guard();
+        await adapter.revalidate(prepared.unsigned);
+        return adapter.broadcastTransaction(signed, guard);
+      });
       dispatch({ type: 'BROADCAST_OK', hash });
       const local = {
         hash,
@@ -516,17 +531,27 @@ function ReviewAndSend(props: {
       };
       upsertLocalTx(local);
       aborter.current = new AbortController();
-      const final = await adapter.waitForFinal(hash, { signal: aborter.current.signal });
+      const final = await adapter.waitForFinal(hash, { signal: aborter.current.signal, raw: signed.raw });
       upsertLocalTx({ ...local, status: final.status, ...(final.fee !== undefined ? { fee: final.fee.toString() } : {}) });
       void qc.invalidateQueries({ queryKey: ['holdings'] });
       if (final.status === 'confirmed') {
         dispatch({ type: 'TX_CONFIRMED' });
         toast.success('Transaction confirmed', `${formatDisplay(prepared.unsigned.amount, asset.decimals)} ${asset.symbol} sent`);
         navigator.vibrate?.([10, 40, 10]);
+      } else {
+        dispatch({ type: 'TX_FAILED', error: new WalletError({
+          code: 'BROADCAST_UNKNOWN', userTitle: 'Bitcoin transaction ' + final.status,
+          userMessage: 'Check Activity and any replacement transaction before sending again.',
+          fundsMoved: 'unknown', retryable: false,
+        }) });
       }
     } catch (e) {
       if ((e as Error)?.name === 'AbortError') return;
-      dispatch({ type: 'ERROR', error: mapError(e, 'broadcast') });
+      dispatch({ type: 'ERROR', error: e instanceof WalletError ? e : new WalletError({
+        code: 'BROADCAST_UNKNOWN', userTitle: 'Bitcoin payment saved',
+        userMessage: 'Submission is uncertain. Check Saved signed payments before sending again.',
+        fundsMoved: 'unknown', retryable: false,
+      }) });
     }
   };
 

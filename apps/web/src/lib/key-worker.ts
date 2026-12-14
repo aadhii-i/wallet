@@ -1,5 +1,7 @@
 /// <reference lib="webworker" />
 import { validatePersonalHederaPayload } from '@qd/hedera';
+import { signIndividualHts } from './hts-worker';
+import { consolidateShares } from './vault-storage';
 import { localRemovalSafety, removalBlockers } from './removal-safety';
 
 /**
@@ -16,6 +18,7 @@ import {
   parseShareBackup,
   dealShares,
   fromBase64Url,
+  bitcoinChannelRoot,
   generateRecipientKeyPair,
   openShareEnvelope,
   toBase64Url,
@@ -104,7 +107,9 @@ function bitcoinLedgerKey(account: number, network: string, addressType: string)
  * salt. Never holds another participant's share.
  */
 const sharesKv = openKv('qd-shares');
-const shareStore = new QdShareStore(sharesKv);
+const shareStore = new QdShareStore(kv);
+let storageReady = false;
+let sessionSalt: string | undefined;
 const MAX_FREE_ATTEMPTS = 5;
 /** Session ids this device has ever started round 1 for (public values; reuse would cancel the PRF masks). */
 const USED_SIDS_KEY = 'qdUsedSids';
@@ -140,10 +145,17 @@ let pendingBackupPhrase: string | null = null;
  * Phrase-derived recovery material (ADR 0025), derived at unlock because the
  * keyring wipes the seed; wiped on lock like the keyring.
  */
-let recovery: { key: RecoveryKey; shareEscrowKey: Uint8Array; policyEscrowKey: Uint8Array } | null = null;
+let recovery: { key: RecoveryKey; shareEscrowKey: Uint8Array; policyEscrowKey: Uint8Array; bitcoinRoot: Uint8Array } | null = null;
 /** In-progress OPAQUE runs (ADR 0025 path B). Short-lived; cleared on use and on lock. */
 let pwEnrol: { state: string; password: string; mnemonic: string } | null = null;
 let pwLogin: { state: string; password: string; exportKey?: Uint8Array } | null = null;
+let passwordTimer: ReturnType<typeof setTimeout> | undefined;
+function clearPasswordRuns() {
+  clearTimeout(passwordTimer);
+  if (pwLogin?.exportKey) wipe(pwLogin.exportKey);
+  pwLogin = null;
+  pwEnrol = null;
+}
 const PW_KSF = 'memory-constrained' as const;
 async function opaqueClient() {
   const m = await import('@serenity-kit/opaque');
@@ -164,7 +176,12 @@ class OpError extends Error {
 
 async function loadVault(): Promise<EncryptedVault | undefined> {
   const v = await kv.get<unknown>('vault');
-  return isEncryptedVault(v) ? v : undefined;
+  if (v === undefined) {
+    if (await shareStore.exists()) throw new OpError('STORAGE_ERROR', 'Encrypted shares remain. Recover the original vault first.');
+    return undefined;
+  }
+  if (!isEncryptedVault(v)) throw new OpError('STORAGE_ERROR', 'Wallet data requires recovery');
+  return v;
 }
 
 async function lockedUntil(): Promise<number> {
@@ -189,7 +206,7 @@ async function adopt(contents: VaultContents): Promise<string> {
   keyring = await HDKeyring.fromMnemonic(contents.mnemonic);
   const seed = await mnemonicToSeedBytes(contents.mnemonic);
   try {
-    recovery = { key: deriveRecoveryKey(seed), shareEscrowKey: deriveShareEscrowKey(seed), policyEscrowKey: derivePolicyEscrowKey(seed) };
+    recovery = { key: deriveRecoveryKey(seed), shareEscrowKey: deriveShareEscrowKey(seed), bitcoinRoot: bitcoinChannelRoot(seed), policyEscrowKey: derivePolicyEscrowKey(seed) };
   } finally {
     wipe(seed);
   }
@@ -198,14 +215,17 @@ async function adopt(contents: VaultContents): Promise<string> {
   btcSigner = new BitcoinSigner(keyring, confirmations);
   backedUp = contents.backedUp || (await kv.get<boolean>('backedUp')) === true;
   pendingBackupPhrase = backedUp ? null : contents.mnemonic;
+  sessionSalt = (await loadVault())?.kdf.salt;
   touch();
   return keyring.evmAddress(0);
 }
 
 function lock(): void {
+  sessionSalt = undefined;
+  clearPasswordRuns();
   hederaWorker.lock();
   keyring?.lock();
-  if (recovery) wipe(recovery.key.secret, recovery.shareEscrowKey, recovery.policyEscrowKey);
+  if (recovery) wipe(recovery.key.secret, recovery.shareEscrowKey, recovery.policyEscrowKey, recovery.bitcoinRoot);
   recovery = null;
   pwEnrol = null;
   confirmations?.revokeAll();
@@ -291,6 +311,8 @@ const hederaWorker=createHederaWorker({unlocked:requireUnlocked,store:shareStore
 });
 
 const bitcoinWorker = createBitcoinWorker({unlocked:requireUnlocked,store:shareStore,requireShares:requireShareStore,burn:burnRaccoonSid,touch,
+ channelKey:()=>requireRecovery().bitcoinRoot,
+ policyKey:()=>requireRecovery().policyEscrowKey,
  usedSids:async()=>await sharesKv.get<string[]>(USED_SIDS_KEY)??[],
  mergeSids:async sids=>{await sharesKv.update<string[]>(USED_SIDS_KEY,previous=>{const merged=[...new Set([...(previous??[]),...sids])];if(merged.length>100000)throw new Error('Signing session history capacity reached');return merged;});}
 });
@@ -392,8 +414,10 @@ const handlers: { [K in VaultOp]: (args: VaultOps[K]['req']) => Promise<VaultOps
     return keyring.btcChangeDescriptor(account, addressType, network);
   },
 
-  async btcChangePlan({ account, network, addressType, highestUsed }) {
+  async btcChangePlan({ account, network, addressType, highestUsed, root }) {
     const { keyring } = requireUnlocked();
+    if (highestUsed !== undefined && root !== keyring.btcAddress(account, addressType, network))
+      throw Error('Bitcoin wallet changed during discovery');
     const key = bitcoinLedgerKey(account, network, addressType);
     const state =
       highestUsed === undefined
@@ -453,6 +477,7 @@ const handlers: { [K in VaultOp]: (args: VaultOps[K]['req']) => Promise<VaultOps
   },
 
   async changePassword({ oldPassword, newPassword }) {
+    requireUnlocked();
     const contents = await verifyAgainstVault(oldPassword);
     try {
       assertStrongPassword(newPassword);
@@ -460,11 +485,24 @@ const handlers: { [K in VaultOp]: (args: VaultOps[K]['req']) => Promise<VaultOps
       if (e instanceof VaultError && e.code === 'WEAK_PASSWORD') throw new OpError('WEAK_PASSWORD', e.message);
       throw e;
     }
-    await kv.set('vault', await encryptVault(contents, newPassword));
+    const next = await encryptVault(contents, newPassword);
+    requireUnlocked();
     if (await shareStore.exists()) {
       await shareStore.unlock(oldPassword);
-      await shareStore.rekey(newPassword);
+      await shareStore.rekey(newPassword, (key, encrypted) => {
+        requireUnlocked();
+        return kv.atomicSet([['vault', next], [key, encrypted]]);
+      });
+    } else {
+      requireUnlocked();
+      await kv.atomicSet([['vault', next]]);
     }
+    sessionSalt = next.kdf.salt;
+    confirmations?.revokeAll();
+    signingParties.clear();
+    hederaWorker.lock();
+    bitcoinWorker.lock();
+    clearPasswordRuns();
   },
 
   async issueConfirmation({ payload }) {
@@ -477,6 +515,10 @@ const handlers: { [K in VaultOp]: (args: VaultOps[K]['req']) => Promise<VaultOps
     const { keyring, confirmations, hdSigner, btcSigner } = requireUnlocked();
     touch();
 
+    if (request.payload.kind === 'hedera-hts') {
+      const { payload, confirmation, account } = request;
+      return signIndividualHts(requireUnlocked, payload, confirmation, account.hdIndex);
+    }
     if (request.payload.kind === 'hedera-transfer') {
       validatePersonalHederaPayload(request.payload);
       const { payload, confirmation, account } = request;
@@ -514,12 +556,14 @@ const handlers: { [K in VaultOp]: (args: VaultOps[K]['req']) => Promise<VaultOps
     const review = payload.review!;
     const key = bitcoinLedgerKey(request.account.hdIndex, payload.network, payload.addressType);
     const points = psbtOutpoints(payload.psbt);
+    const signingSession = btcSigner;
     let signed: ReturnType<BitcoinSigner['sign']> | undefined;
     // Synchronous signing and metadata commit occur in the same serialized IDB
     // transaction. No signature leaves the worker unless persistence succeeds.
     await btcKv.update<BitcoinLedger>(key, (value) => {
+      if (requireUnlocked().btcSigner !== signingSession) throw Error('Bitcoin signing session changed');
       const state = reserveBitcoin(value, request.confirmation.id, points, review.changeIndex);
-      signed = btcSigner!.sign(request);
+      signed = signingSession.sign(request);
       if (signed.kind !== 'btc-psbt') throw new Error('Unexpected Bitcoin signature');
       const raw = extractSignedTx(signed.psbt);
       return {
@@ -860,7 +904,9 @@ const handlers: { [K in VaultOp]: (args: VaultOps[K]['req']) => Promise<VaultOps
     }
     const c = await opaqueClient();
     const { clientRegistrationState, registrationRequest } = c.startRegistration({ password });
+    clearPasswordRuns();
     pwEnrol = { state: clientRegistrationState, password, mnemonic: contents.mnemonic };
+    passwordTimer = setTimeout(clearPasswordRuns, 90_000);
     return { registrationRequest };
   },
 
@@ -884,9 +930,11 @@ const handlers: { [K in VaultOp]: (args: VaultOps[K]['req']) => Promise<VaultOps
   },
 
   async pwLoginStart({ password }) {
+    clearPasswordRuns();
     const c = await opaqueClient();
     const { clientLoginState, startLoginRequest } = c.startLogin({ password });
     pwLogin = { state: clientLoginState, password };
+    passwordTimer = setTimeout(clearPasswordRuns, 90_000);
     return { startLoginRequest };
   },
 
@@ -894,6 +942,7 @@ const handlers: { [K in VaultOp]: (args: VaultOps[K]['req']) => Promise<VaultOps
     const run = pwLogin;
     if (!run) throw new OpError('BAD_REQUEST', 'Start the login first');
     const c = await opaqueClient();
+    if (run !== pwLogin || run.exportKey) throw new OpError('BAD_REQUEST', 'Start the login again');
     const done = c.finishLogin({
       clientLoginState: run.state, loginResponse, password: run.password,
       identifiers: { client: username, server: serverIdentity }, keyStretching: PW_KSF,
@@ -921,11 +970,11 @@ const handlers: { [K in VaultOp]: (args: VaultOps[K]['req']) => Promise<VaultOps
     return handlers.import({ mnemonic, password: run.password });
   },
 
-  async restoreNativePolicyEscrow({ escrow }) {
+  async restoreNativePolicyEscrow({ escrow, chain, policyId }) {
     const r = requireRecovery();
     requireShareStore();
     touch();
-    const parsed = parsePolicyEscrow(escrow);
+    const parsed = parsePolicyEscrow(escrow, { chain, policyId });
     const plain = decryptPolicyEscrow(parsed, r.policyEscrowKey);
     // importPlain validates the policy against this phrase's keys and wipes plain.
     if (parsed.chain === 'bitcoin') await bitcoinWorker.escrow.importPlain(parsed.policyId, plain);
@@ -1189,17 +1238,25 @@ function post(msg: VaultResponseMsg): void {
   self.postMessage(msg);
 }
 
-// Restore the non-secret backup flag on worker start.
-void kv.get<boolean>('backedUp').then((b) => {
-  if (b) backedUp = true;
-});
-
 self.onmessage = async (ev: MessageEvent<VaultRequestMsg>) => {
   const { id, op, args } = ev.data;
   const handler = handlers[op] as ((a: unknown) => Promise<unknown>) | undefined;
   try {
     if (!handler) throw new OpError('UNKNOWN_OP', 'Unknown operation');
-    const result = await handler(args);
+    if (!navigator.locks) throw new OpError('STORAGE_ERROR', 'Exclusive wallet storage access is unavailable');
+    const result = await navigator.locks.request('chamelo:vault:operation:v1', async () => {
+      if (!storageReady) {
+        await consolidateShares(kv, sharesKv);
+        backedUp = (await kv.get<boolean>('backedUp')) === true;
+        storageReady = true;
+      }
+      if (keyring && (!sessionSalt || sessionSalt !== (await loadVault())?.kdf.salt)) {
+        lock();
+        post({ event: 'locked' });
+        throw new OpError('LOCKED', 'Wallet credentials changed');
+      }
+      return handler(args);
+    });
     post({ id, ok: true, result });
   } catch (e) {
     const known = e instanceof OpError || e instanceof SignerError || e instanceof VaultError || e instanceof ShareProvisioningError;

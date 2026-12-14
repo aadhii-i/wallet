@@ -8,6 +8,9 @@ import {
   combineBitcoinApproval,
   makeSharedBitcoinProposal,
   sharedBitcoinMessage,
+  bitcoinEnrollmentConsent,
+  reviewSharedBitcoin,
+  verifySavedBitcoinPartial,
   sharedBitcoinOutput,
   type BitcoinEnrollment,
   type BitcoinRound,
@@ -15,9 +18,10 @@ import {
   type SharedBitcoinProposal,
   type BitcoinSharedPolicy,
 } from '@qd/bitcoin';
-import { bytesToHex } from '@qd/wallet-core';
+import { bytesToHex, toBase64Url, type BitcoinPacket, type BitcoinPeer } from '@qd/wallet-core';
 import { fromB64url, type SharedWallet } from '@qd/rpc';
 import { getApi } from '@/lib/api';
+import type { BitcoinRoom } from '@/lib/vault-protocol';
 import { vault } from '@/lib/vault-client';
 import { createBitcoinDataSource } from '@/lib/bitcoin-api';
 import { discoverSharedBitcoin, hydrateSharedBitcoinCoins, recheckSharedBitcoinProposal } from '@/lib/bitcoin-shared';
@@ -31,20 +35,48 @@ type RelayMessage = {
   kind: string;
   session: string;
   payload: string;
+  authenticated?: boolean;
 };
 function content<T>(message: RelayMessage): T {
   return JSON.parse(new TextDecoder().decode(fromB64url(message.payload))) as T;
 }
-/** Validate untrusted public relay payloads before React renders their fields.
- * Cryptographic verification remains inside the signing worker. */
-async function readMessages(walletId: string, accountId: string, session = 'enrollment'): Promise<RelayMessage[]> {
-  const messages = (await (await getApi()).bitcoinSharedMessages(walletId, accountId, session)).messages;
-  for (const message of messages) {
+async function fetchRoom(room:BitcoinRoom, session='enrollment') {
+  const {walletId,accountId}=room.context;
+  return (await (await getApi()).bitcoinSharedMessages(walletId,accountId,session)).messages;
+}
+async function syncAllocations(policy:BitcoinSharedPolicy,participant:string) {
+  const events=(await fetchRoom({context:policy.context,participant},'allocations'))
+    .map(m=>({route:routeOf(m),packet:content<BitcoinPacket>(m)}));
+  await vault.call('btcSharedAllocations',{policy,events});
+}
+function routeOf({from,kind,session}: RelayMessage) { return {from,kind,session}; }
+async function readMessages(room: BitcoinRoom, session = 'enrollment', privateEnabled=true): Promise<RelayMessage[]> {
+  const messages:RelayMessage[]=[];
+  const seen=new Set<string>();
+  for (const raw of await fetchRoom(room,session)) {
+    if (session==='enrollment' && ['channel','disclose'].includes(raw.kind)) continue;
+    if (session==='recent' ? raw.kind!=='proposal' : raw.session!==session) throw Error('Wrong Bitcoin room');
+    const route=routeOf(raw);
+    const slot=JSON.stringify([route.session,route.kind,route.kind==='proposal'?'':route.from]);
+    if(seen.has(slot)) throw Error('Duplicate Bitcoin message');
+    seen.add(slot);
+    const packet=content<BitcoinPacket>(raw);
+    let message:RelayMessage={...raw,authenticated:false};
+    if (packet.v==='btc-private-1') {
+      if(!privateEnabled) continue;
+      const opened=await vault.call('btcSharedOpen',{...room,route,packet});
+      message={...raw,authenticated:true,payload:toBase64Url(new TextEncoder().encode(JSON.stringify(opened)))};
+    } else if (session!=='enrollment' || !['enrollment','policy'].includes(raw.kind)) {
+      if (session==='recent') continue; // Legacy payments stay in saved-payment recovery.
+      throw Error('Plaintext Bitcoin payment rejected');
+    }
+    messages.push(message);
     const value = content<Record<string, unknown>>(message);
     if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('Malformed Bitcoin relay message');
     const strings: Record<string, string[]> = {
       enrollment: ['participantId', 'xpub', 'proof', 'raccoonPublicKey'],
       policy: ['policyId'],
+      attest: ['policyId'],
       proposal: ['id', 'policyId', 'recipient', 'amount', 'psbt'],
       approve: ['message', 'nonce'],
       r1: ['payload'],
@@ -57,6 +89,19 @@ async function readMessages(walletId: string, accountId: string, session = 'enro
     if (!fields || fields.some((field) => typeof value[field] !== 'string'))
       throw new Error('Malformed Bitcoin relay message');
     if (/^r[123]$/.test(message.kind) && !Number.isSafeInteger(value.from)) throw new Error('Malformed Raccoon sender');
+  }
+  // A participant can re-publish their original signed enrollment under the
+  // pinned channel without rewriting the original custody or migration records.
+  for (const attestation of messages.filter(m=>m.kind==='attest' && m.authenticated)) {
+    const {entry,policyId}=content<{entry:BitcoinEnrollment;policyId:string}>(attestation);
+    if(entry?.participantId!==attestation.from) throw Error('Wrong legacy enrollment author');
+    for (const [kind,value] of [['enrollment',entry],['policy',{policyId}]] as const) {
+      const previous=messages.findIndex(m=>m.kind===kind && m.from===attestation.from);
+      if(previous>=0 && messages[previous]!.authenticated) continue;
+      const copy={...attestation,kind,payload:toBase64Url(new TextEncoder().encode(JSON.stringify(value)))};
+      if(previous>=0) messages[previous]=copy;
+      else messages.push(copy);
+    }
   }
   return messages;
 }
@@ -89,11 +134,33 @@ export function BitcoinShared({
   }, [wallet.accounts, accountId]);
   const scope = ['bitcoin-shared', wallet.id, accountId, keygenId, wallet.policy.membershipVersion];
   const ready = !!account && !!keygenId && wallet.key.status === 'initialized' && wallet.me.status === 'active';
+  const room:BitcoinRoom={context:{network:'testnet4',walletId:wallet.id,accountId,keygenId:keygenId!,
+    membershipVersion:wallet.policy.membershipVersion},participant:wallet.me.id};
+  const directory = useQuery({
+    gcTime:0, queryKey:[...scope,'directory',wallet.me.id],enabled:ready,refetchInterval:5000,
+    queryFn:async()=>{
+      const rows=await fetchRoom(room);
+      const active=wallet.participants.filter(p=>p.status==='active');
+      const peers=rows.filter(m=>m.kind==='channel').map(m=>{
+        const peer=content<BitcoinPeer>(m);
+        if(peer.id!==m.from || m.session!=='enrollment' || !active.some(p=>p.id===peer.id))
+          throw Error('Unknown Bitcoin channel member');
+        return peer;
+      });
+      const complete=peers.length===active.length && peers.length>=2;
+      const status=await vault.call('btcSharedDirectory',{...room,peers:complete?peers:undefined});
+      return {...status,peers,complete,legacy:rows.some(m=>m.kind==='enrollment' && content<BitcoinPacket>(m).v!=='btc-private-1'),
+        disclosed:rows.some(m=>m.kind==='disclose' && m.from===room.participant)};
+    }
+  });
+  const group=directory.data;
+  const secure=!!group?.complete && group.pinned && !directory.isError;
   const enrollment = useQuery({
-    queryKey: [...scope, 'enrollment'],
-    enabled: ready,
+    gcTime: 0,
+    queryKey: [...scope, 'enrollment',room.participant,secure],
+    enabled: ready && (secure || !!group?.legacy),
     refetchInterval: 3000,
-    queryFn: () => readMessages(wallet.id, accountId),
+    queryFn: () => readMessages(room,'enrollment',secure),
   });
   const policy = useMemo(() => {
     if (!enrollment.data) return undefined;
@@ -107,6 +174,7 @@ export function BitcoinShared({
             entry.participantId !== m.from ||
             entry.walletId !== wallet.id ||
             entry.accountId !== accountId ||
+            entry.derivationIndex !== account?.derivationIndex ||
             entry.keygenId !== keygenId ||
             entry.membershipVersion !== wallet.policy.membershipVersion ||
             !wallet.participants.some((p) => p.id === m.from && p.status === 'active')
@@ -118,7 +186,7 @@ export function BitcoinShared({
     } catch {
       return undefined;
     }
-  }, [enrollment.data, wallet.id, accountId, keygenId, wallet.policy.membershipVersion, wallet.participants]);
+  }, [enrollment.data, wallet.id, accountId, account?.derivationIndex, keygenId, wallet.policy.membershipVersion, wallet.participants]);
   const policyId = policy ? bitcoinPolicyId(policy) : '';
   const ownPinned =
     !!policy &&
@@ -132,18 +200,28 @@ export function BitcoinShared({
           .map((m) => m.from),
       ).size
     : 0;
-  const fullyPinned = !!policy && confirmations === policy.members.length;
+  const fullyPinned = !!policy && confirmations === policy.members.length &&
+    policy.members.every(member=>enrollment.data?.some(m=>m.from===member.participantId && m.kind==='policy' &&
+      content<{policyId:string}>(m).policyId===policyId));
+  const verifiedMember=(id:string)=>{
+    const rows=enrollment.data?.filter(m=>m.from===id && m.authenticated) ?? [];
+    return (rows.some(m=>m.kind==='enrollment') && rows.some(m=>m.kind==='policy' && content<{policyId:string}>(m).policyId===policyId));
+  };
+  const privateReady=secure && fullyPinned && !enrollment.isError && !!policy?.members.every(m=>verifiedMember(m.participantId));
+  const [issued, setIssued] = useState<{ policyId: string; address: string }>();
   const funds = useQuery({
+    gcTime: 0,
     queryKey: [...scope, 'funds', policyId],
     enabled: ownPinned,
     refetchInterval: 30000,
     queryFn: () => discoverSharedBitcoin(policy!),
   });
   const recent = useQuery({
+    gcTime: 0,
     queryKey: [...scope, 'recent'],
-    enabled: fullyPinned,
+    enabled: privateReady,
     refetchInterval: 3000,
-    queryFn: () => readMessages(wallet.id, accountId, 'recent'),
+    queryFn: () => readMessages(room, 'recent'),
   });
   const run = async (action: () => Promise<void>) => {
     setBusy(true);
@@ -157,10 +235,12 @@ export function BitcoinShared({
       setBusy(false);
     }
   };
+  const roomContext=room.context;
   const post = async (kind: string, room: string, value: unknown) => {
-    await (
-      await getApi()
-    ).postBitcoinShared(wallet.id, accountId, keygenId!, wallet.policy.membershipVersion, kind, room, value);
+    if(!secure || (room!=='enrollment' && !privateReady)) throw Error('Verify the private Bitcoin roster before sending');
+    const packet=await vault.call('btcSharedSeal',{context:roomContext,participant:wallet.me.id,
+      route:{from:wallet.me.id,kind,session:room},value});
+    await (await getApi()).postBitcoinShared(wallet.id,accountId,keygenId!,wallet.policy.membershipVersion,kind,room,packet);
   };
   const [recipient, setRecipient] = useState(''),
     [amount, setAmount] = useState('');
@@ -221,7 +301,7 @@ export function BitcoinShared({
               ))}
             </select>
           </label>
-          <details open={!fullyPinned} className="my-3 rounded-xl border border-line p-3">
+          <details open={!privateReady} className="my-3 rounded-xl border border-line p-3">
             <summary className="cursor-pointer text-sm font-medium">Unlock & Bitcoin setup</summary>
             <p className="my-2 text-xs text-muted">
               Each signer checks Raccoon approval and provides a native Bitcoin signature. Native Bitcoin signatures are
@@ -251,21 +331,69 @@ export function BitcoinShared({
             >
               Unlock shares
             </Button>
-            {!enrollment.data?.some((m) => m.kind === 'enrollment' && m.from === wallet.me.id) && (
+            <p className="my-2 text-sm">Private Bitcoin channel · {group?.peers.length ?? 0} public identities received</p>
+            {directory.isError && <p role="alert">Private participant identities unavailable or changed. Check with the group.</p>}
+            {group?.legacy && <p>Earlier enrollment was visible to the relay. New payments require a verified private channel. Keep old backups.</p>}
+            {group && !group.peers.some(p=>p.id===wallet.me.id) && <Button disabled={busy} size="sm"
+              onClick={()=>void run(async()=>{
+                await (await getApi()).postBitcoinShared(wallet.id,accountId,keygenId!,wallet.policy.membershipVersion,
+                  'channel','enrollment',group.peer);
+              })}>Publish my channel public keys</Button>}
+            {group?.digest && <>
+              <p className="my-2 break-all font-mono text-xs">{group.digest}</p>
+              {secure ? <p>Private roster verified</p> : <Button disabled={busy} size="sm" onClick={()=>void run(async()=>{
+                if(!window.confirm('Have you compared this entire fingerprint directly with EVERY participant outside Chamelo and verified the group membership?')) return;
+                const digest=group.digest!;
+                const confirmation=await vault.call('issueConfirmation',{payload:{kind:'bitcoin-shared',policyId:digest,message:digest}});
+                await vault.call('btcSharedDirectory',{...room,peers:group.peers,confirmation});
+              })}>Verify group fingerprint</Button>}
+            </>}
+            {secure && fullyPinned && policy && !privateReady && <div className="my-2 text-sm">
+              <p>Each legacy signer must privately reaffirm the funded policy. Verify the full policy safety number with the group first. Existing addresses stay unchanged.</p>
+              {!verifiedMember(wallet.me.id) && <Button size="sm" disabled={busy} onClick={()=>void run(async()=>{
+                if(!window.confirm('Does this policy safety number match your previously verified wallet and every participant?')) return;
+                await vault.call('btcSharedStatus',{policy});
+                const entry=policy.members.find(m=>m.participantId===wallet.me.id);
+                if(!entry) throw Error('Missing funded policy member');
+                await post('attest','enrollment',{policyId,entry});
+              })}>Reaffirm existing policy privately</Button>}
+            </div>}
+            {privateReady && policy && !group?.disclosed && <details className="my-3 text-sm">
+              <summary>Optional membership migration disclosure</summary>
+              <p>Only for a planned membership migration. The coordinator requires each enrollment to reconstruct and verify the old and new policies. Disclosure is permanent.</p>
+              <Button disabled={busy} size="sm" onClick={()=>void run(async()=>{
+                if(!window.confirm('Permanently reveal your Bitcoin account xpub and policy ID to the backend for migration? This allows address tracking.')) return;
+                const entry=policy.members.find(m=>m.participantId===wallet.me.id);
+                if(!entry) throw Error('Missing policy member');
+                await vault.call('btcSharedStatus',{policy});
+                await (await getApi()).postBitcoinMigrationRecord(wallet.id,accountId,keygenId!,wallet.policy.membershipVersion,
+                  'disclose','enrollment',{enrollment:entry,policyId});
+              })}>Disclose my enrollment for migration</Button>
+            </details>}
+            {wallet.key.activeKeyMode !== 'dkg' && <p className="mt-2 text-sm text-danger">
+              Distributed key generation is unconfirmed. Existing policies remain usable. For new enrollment use a
+              DKG wallet. Keep the old group and backups until any migration is verified.
+            </p>}
+            {secure && enrollment.isSuccess && wallet.key.activeKeyMode === 'dkg' && !enrollment.data?.some((m) => m.kind === 'enrollment' && m.from === wallet.me.id) && (
               <Button
                 className="ml-2"
                 size="sm"
                 disabled={busy}
                 onClick={() =>
                   void run(async () => {
-                    const entry = await vault.call('btcSharedEnroll', {
-                      context: {
+                    if (!window.confirm('Share this Bitcoin account’s extended public key with verified group members over the private channel? They can link receiving and change addresses. Never share a child private key. It could compromise the entire account.')) return;
+                    const context = {
                         walletId: wallet.id,
                         accountId,
                         keygenId: keygenId!,
                         membershipVersion: wallet.policy.membershipVersion,
-                        network: 'testnet4',
-                      },
+                        network: 'testnet4' as const,
+                    };
+                    const confirmation = await vault.call('issueConfirmation', {
+                      payload: bitcoinEnrollmentConsent(context, wallet.me.id, account!.derivationIndex),
+                    });
+                    const entry = await vault.call('btcSharedEnroll', {
+                      context, confirmation,
                       participantId: wallet.me.id,
                       derivationIndex: account!.derivationIndex,
                     });
@@ -296,7 +424,7 @@ export function BitcoinShared({
                     </label>
                     <Button
                       size="sm"
-                      disabled={!compared || busy}
+                      disabled={!secure || !compared || busy}
                       onClick={() =>
                         void run(async () => {
                           const confirmation = await vault.call('issueConfirmation', {
@@ -331,10 +459,23 @@ export function BitcoinShared({
             <>
               <div hidden={view !== 'all' && view !== 'wallet'} className="my-3 rounded-xl bg-sunken p-3">
                 <p className="text-sm font-semibold">Receive Bitcoin</p>
-                <p aria-label="Shared Bitcoin receive address" className="break-all font-mono text-xs">
-                  {sharedBitcoinOutput(policy, 0, 0).address}
-                </p>
-                <CopyButton value={sharedBitcoinOutput(policy, 0, 0).address} />
+                <p className="text-xs">Testnet4 · Use a new P2WSH address for each deposit. Earlier addresses remain valid.</p>
+                <Button size="sm" disabled={!privateReady || busy || spendingPaused} onClick={() => void run(async () => {
+                  setIssued(undefined);
+                  await discoverSharedBitcoin(policy);
+                  await syncAllocations(policy,wallet.me.id);
+                  const { issued: index } = await vault.call('btcSharedPlan', { policy, issueReceive: true });
+                  if (index === undefined) throw Error('Address was not reserved');
+                  const address = sharedBitcoinOutput(policy, 0, index).address;
+                  if (await createBitcoinDataSource('testnet4').isAddressUsed!(address))
+                    throw Error('Address already used. Refresh before receiving.');
+                  await post('allocation',crypto.randomUUID(),{policyId,branch:0,index});
+                  setIssued({ policyId: bitcoinPolicyId(policy), address });
+                })}>Reserve fresh receive address</Button>
+                {issued && issued.policyId === policyId && !spendingPaused && !funds.data?.addresses.includes(issued.address) && <>
+                  <p aria-label="Shared Bitcoin receive address" className="break-all font-mono text-xs">{issued.address}</p>
+                  <CopyButton value={issued.address} />
+                </>}
               </div>
               <p className="text-sm">
                 Available confirmed BTC: {funds.data ? formatUnits(funds.data.available, 8) : 'Checking…'}
@@ -351,7 +492,9 @@ export function BitcoinShared({
                   e.preventDefault();
                   void run(async () => {
                     if (spendingPaused) throw new Error('Finish the pending membership migration first');
-                    const discovery = await discoverSharedBitcoin(policy),
+                    const discovery = await discoverSharedBitcoin(policy);
+                    await syncAllocations(policy,wallet.me.id);
+                    const {candidate}=await vault.call('btcSharedPlan',{policy}),
                       coins = await hydrateSharedBitcoinCoins(discovery.coins);
                     const rate = (await createBitcoinDataSource('testnet4').getFees()).market;
                     const proposal = makeSharedBitcoinProposal(
@@ -360,9 +503,14 @@ export function BitcoinShared({
                       recipient.trim(),
                       parseUnits(amount, 8),
                       rate,
-                      discovery.next,
+                      candidate ?? 0,
                       selected ?? policy.members.slice(0, policy.raccoonThreshold).map((m) => m.partyIndex),
                     );
+                    if (proposal.changeIndex !== null) {
+                      if (candidate === null) throw Error('Change recovery gap full. Reconcile pending payments or ask another participant to propose.');
+                      await vault.call('btcSharedOffer', { policy, proposal });
+                      await post('allocation',crypto.randomUUID(),{policyId,branch:1,index:proposal.changeIndex,message:messageOf(policy,proposal)});
+                    }
                     await post('proposal', proposal.id, proposal);
                     setSession(proposal.id);
                   });
@@ -414,7 +562,7 @@ export function BitcoinShared({
                   type="submit"
                   size="sm"
                   disabled={
-                    spendingPaused ||
+                    !privateReady || spendingPaused ||
                     busy ||
                     !recipient ||
                     !amount ||
@@ -443,7 +591,7 @@ export function BitcoinShared({
                       ))}
                   </select>
                 </label>
-                {session && !spendingPaused && (
+                {session && privateReady && !spendingPaused && (
                   <BitcoinProposal
                     key={`${policyId}|${session}`}
                     wallet={wallet}
@@ -512,10 +660,11 @@ export function BitcoinProposal({
     policy.context.membershipVersion,
   ];
   const messages = useQuery({
+    gcTime: 0,
     queryKey: [...scope, session],
     refetchInterval: 2000,
     queryFn: async () => {
-      const data = await (loadMessages ? loadMessages() : readMessages(wallet.id, policy.context.accountId, session));
+      const data = await (loadMessages ? loadMessages() : readMessages({context:policy.context,participant:wallet.me.id}, session));
       for (const message of data.filter(
         (m) => /^r[123]$/.test(m.kind) || m.kind === 'approve' || m.kind === 'partial',
       )) {
@@ -530,7 +679,9 @@ export function BitcoinProposal({
   const proposal =
     registeredProposal ?? (proposalMessage ? content<SharedBitcoinProposal>(proposalMessage) : undefined);
   const mine = policy.members.find((m) => m.participantId === wallet.me.id);
-  const approved = messages.data?.some((m) => m.kind === 'approve' && m.from === wallet.me.id);
+  const [localReview, setLocalReview] = useState<string>();
+  useEffect(() => vault.onAutoLock(() => setLocalReview(undefined)), []);
+  const approved = !!proposal && localReview === session && messages.data?.some((m) => m.kind === 'approve' && m.from === wallet.me.id);
   const consents =
     messages.data
       ?.filter((m) => m.kind === 'approve')
@@ -605,18 +756,16 @@ export function BitcoinProposal({
       </p>
     );
   if (!proposal) return <p className="text-sm text-muted">Loading Bitcoin proposal…</p>;
-  let valid = true;
+  let review: ReturnType<typeof reviewSharedBitcoin>;
   try {
-    sharedBitcoinMessage(policy, proposal);
+    review = reviewSharedBitcoin(policy, proposal);
   } catch {
-    valid = false;
-  }
-  if (!valid)
     return (
       <p role="alert" className="text-sm text-danger">
         This proposal is invalid or expired. Create a fresh proposal; do not reuse its signing session.
       </p>
     );
+  }
   return (
     <div className="rounded-xl border border-line p-3" aria-label="Bitcoin proposal review">
       <h3 className="font-semibold">
@@ -625,6 +774,15 @@ export function BitcoinProposal({
       <p className="break-all text-sm">Recipient: {proposal.recipient}</p>
       <p className="text-sm">Payment: {formatUnits(BigInt(proposal.amount), 8)} BTC</p>
       <p className="text-sm">Network fee: {formatUnits(BigInt(proposal.maxFee), 8)} BTC</p>
+      <p className="break-all text-xs">Bitcoin Testnet4 · Policy {proposal.policyId}</p>
+      {review.inputs.map(input => <p key={input.outpoint} className="break-all text-xs">
+        Input {input.outpoint} · {String(input.amount)} sats · {input.branch ? 'change' : 'receive'} {input.index}
+      </p>)}
+      <p className="break-all text-xs">{review.change
+        ? 'Change ' + review.change.amount + ' sats to ' + review.change.address + ' · index ' + review.change.index
+        : 'No change output'}</p>
+      <p className="text-xs">Chamelo requires {policy.raccoonThreshold} Raccoon participants.
+        Bitcoin checks {policy.nativeThreshold} of {policy.members.length} classical signatures. Signed transactions do not expire.</p>
       <p className="text-xs text-muted">
         Expires: {new Date(proposal.expiresAt).toLocaleString()}. Approval authorizes the exact payment and wallet-owned
         change.
@@ -644,6 +802,10 @@ export function BitcoinProposal({
             setBusy(true);
             setError('');
             try {
+              if(!registeredProposal) {
+                await discoverSharedBitcoin(policy);
+                await syncAllocations(policy,wallet.me.id);
+              }
               await recheckSharedBitcoinProposal(policy, proposal);
               const message = messageOf(policy, proposal),
                 policyId = bitcoinPolicyId(policy);
@@ -656,6 +818,7 @@ export function BitcoinProposal({
                 confirmation,
               });
               await post('approve', session, consent);
+              setLocalReview(session);
               await qc.invalidateQueries({ queryKey: scope });
             } catch (e) {
               setError(e instanceof Error ? e.message : 'Approval failed');
@@ -691,9 +854,18 @@ export function BitcoinProposal({
                 Date.now(),
                 consents,
               );
+              const authors = new Set<number>();
               const partials = (messages.data ?? [])
                 .filter((m) => m.kind === 'partial')
-                .map((m) => content<{ partial: string }>(m).partial);
+                .map((m) => {
+                  const { from, partial } = content<{ from: number; partial: string }>(m);
+                  const member = policy.members.find(entry => entry.participantId === m.from);
+                  if (!member || from !== member.partyIndex || authors.has(from))
+                    throw Error('Duplicate or mismatched native Bitcoin signer');
+                  verifySavedBitcoinPartial(policy, proposal, partial, from);
+                  authors.add(from);
+                  return partial;
+                });
               const finalized = await vault.call('btcSharedFinalize', {
                 policy,
                 proposal,

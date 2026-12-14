@@ -37,7 +37,7 @@ describe('recovery storage lifecycle', () => {
     expect(await restoreAfterRecovery(unlock)).toMatchObject({ shares: 1, policies: 1, problems: [] });
     expect(unlock).toHaveBeenCalledTimes(1);
     expect(vault.call).toHaveBeenCalledWith('qdRestoreShareEscrow', expect.objectContaining({ escrow: 'sealed-share' }));
-    expect(vault.call).toHaveBeenCalledWith('restoreNativePolicyEscrow', { escrow: 'sealed-policy' });
+    expect(vault.call).toHaveBeenCalledWith('restoreNativePolicyEscrow', { escrow: 'sealed-policy', chain: 'bitcoin', policyId: 'policy' });
   });
 
   it('unlocks for native-policy recovery even when no Raccoon share is available', async () => {
@@ -45,7 +45,7 @@ describe('recovery storage lifecycle', () => {
     const unlock = vi.fn(async () => undefined);
     expect(await restoreAfterRecovery(unlock)).toMatchObject({ shares: 0, policies: 1, problems: [] });
     expect(unlock).toHaveBeenCalledOnce();
-    expect(vault.call).toHaveBeenCalledWith('restoreNativePolicyEscrow', { escrow: 'sealed-policy' });
+    expect(vault.call).toHaveBeenCalledWith('restoreNativePolicyEscrow', { escrow: 'sealed-policy', chain: 'hedera', policyId: 'policy' });
   });
 
   it('reports a failed unlock and does not import a policy into locked storage', async () => {

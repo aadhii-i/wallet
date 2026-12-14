@@ -3,6 +3,8 @@ import { motion } from 'motion/react';
 import { ArrowLeftRight, Link2, Repeat } from 'lucide-react';
 import { WalletHeader } from '@/components/wallet/header';
 import { t } from '@/components/ui/motion';
+import { Connections } from '@/features/connections';
+import { connectionsEnabled } from '@/lib/dapp';
 
 const PLANNED = [
   { icon: Repeat, title: 'Swap', body: 'Exchange tokens at the best available rate.' },
@@ -16,9 +18,9 @@ export default function Web3Page() {
     <>
       <WalletHeader />
       <h1 className="mb-1 mt-4 text-2xl font-bold">Swap & Web3</h1>
-      <p className="mb-6 text-muted">These features are on the way. Nothing here is active yet.</p>
+      {connectionsEnabled && <Connections />}
       <ul className="space-y-3">
-        {PLANNED.map((p, i) => (
+        {PLANNED.filter(p => !connectionsEnabled || p.icon !== Link2).map((p, i) => (
           <motion.li key={p.title} initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} transition={{ ...t.base, delay: i * 0.05 }} className="flex items-start gap-4 rounded-2xl border border-line bg-surface p-4">
             <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-sunken text-subtle">
               <p.icon size={20} />

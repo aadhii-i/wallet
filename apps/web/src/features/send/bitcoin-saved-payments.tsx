@@ -1,10 +1,13 @@
 'use client';
 import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import type { BitcoinAddressType, BitcoinNetwork } from '@qd/blockchain';
+import { formatUnits, type BitcoinAddressType, type BitcoinNetwork } from '@qd/blockchain';
+import { inspectPayment, retryReview } from '@qd/bitcoin';
+import { bitcoinGuard, withBitcoinSubmission } from '@/lib/bitcoin-submission';
+import { bitcoinWalletScope } from '@/lib/bitcoin-wallet';
 import { createBitcoinDataSource } from '@/lib/bitcoin-api';
 import { vault } from '@/lib/vault-client';
-import { toast } from '@/lib/store';
+import { toast, useMeta } from '@/lib/store';
 import { Button } from '@/components/ui/button';
 
 /** Explicit retry of already approved, persisted bytes. Never creates a new signature. */
@@ -29,8 +32,14 @@ export function BitcoinSavedPayments({
       const source = createBitcoinDataSource(network.bitcoin.chain);
       const pending = [];
       for (const payment of plan.pending.sort((a, b) => b.createdAt - a.createdAt).slice(page * 20, (page + 1) * 20)) {
-        const status = await source.getTransaction(payment.txid);
-        if (status?.status !== 'confirmed') pending.push(payment);
+        const status = await inspectPayment(source, payment).catch(() => ({ state: 'unknown' as const }));
+        if (status.state !== 'confirmed') pending.push({ ...payment, status });
+        const meta = useMeta.getState();
+        const local = meta.localTxs.find(row => row.networkId === network.id && row.hash === payment.txid && row.from === from);
+        if (local && ['confirmed', 'pending', 'dropped', 'replaced', 'failed'].includes(status.state) &&
+            local.status !== status.state) {
+          meta.upsertLocalTx({ ...local, status: status.state as typeof local.status });
+        }
       }
       return { pending, count: plan.pending.length };
     },
@@ -51,23 +60,43 @@ export function BitcoinSavedPayments({
       {saved.data.pending.length === 0 && <p className="text-sm text-muted">Payments on this page are confirmed.</p>}
       {saved.data.pending.map((payment) => (
         <div key={payment.txid} className="mb-2 flex items-center justify-between gap-3">
-          <span className="truncate font-mono text-xs">{payment.txid.slice(0, 12)}…</span>
+          <div className="min-w-0 break-all text-xs">
+            <p>{payment.txid}</p>
+            <p>{payment.status.state === 'unseen' ? 'Not indexed · outcome unknown' :
+              payment.status.state === 'conflict' ? 'Conflicting spend in mempool' :
+              payment.status.state === 'replaced' ? 'Confirmed competing spend' : payment.status.state}</p>
+            {'spender' in payment.status && <p>{payment.status.spender} · {payment.status.confirmations} confirmations</p>}
+          </div>
           <Button
             size="sm"
             variant="secondary"
-            disabled={!!busy}
+            disabled={!!busy || !['unseen','dropped'].includes(payment.status.state)}
             loading={busy === payment.txid}
             onClick={async () => {
               setBusy(payment.txid);
               try {
-                const source = createBitcoinDataSource(network.bitcoin.chain);
-                const status = await source.getTransaction(payment.txid);
-                if (status?.status !== 'confirmed') {
-                  const returned = await source.broadcast(payment.raw);
-                  if (returned.toLowerCase() !== payment.txid)
-                    throw new Error('Broadcast response did not match the saved transaction');
-                }
-                toast.success('Saved payment checked', 'The original transaction was confirmed or resubmitted.');
+                await withBitcoinSubmission(network.id, payment.txid, async () => {
+                  const guard = () => bitcoinGuard(network.id, account, addressType, from);
+                  guard();
+                  const chain = network.bitcoin.chain;
+                  const source = createBitcoinDataSource(chain);
+                  const scope = bitcoinWalletScope(account, chain, addressType, source);
+                  const { addresses } = await scope.discover();
+                  const plan = await vault.call('btcChangePlan', { account, network: chain, addressType });
+                  if (addresses[0]?.address !== from || !plan.pending.some(p => p.txid === payment.txid && p.raw === payment.raw))
+                    throw Error('Saved payment changed');
+                  const review = await retryReview(source, chain, payment, addresses.map(a => a.address), new Set(plan.unavailable));
+                  guard();
+                  if (!window.confirm(['Rebroadcast original signed transaction on ' + network.name + '?',
+                    payment.txid, 'Recipient ' + review.to, formatUnits(review.amount,8) + ' BTC',
+                    'Change ' + formatUnits(review.change,8) + ' BTC', 'Fee ' + review.fee + ' sats',
+                    'A missing lookup does not prove the payment was dropped.'].join('\n'))) return;
+                  const status = await inspectPayment(source, payment);
+                  if (status.state !== 'unseen' && status.state !== 'dropped') throw Error('Spend status changed');
+                  const returned = await source.broadcast(payment.raw, guard);
+                  if (returned.toLowerCase() !== payment.txid) throw Error('Transaction mismatch');
+                  toast.success('Original bytes resubmitted', 'Waiting for network confirmation.');
+                });
                 void saved.refetch();
               } catch {
                 toast.error(

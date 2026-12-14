@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { ActivityItem, ApiBtcTransaction } from '@qd/shared-types';
-import { bitcoinWalletHistory, classifyBitcoinTransaction } from './bitcoin-history';
+import { bitcoinHistoryItems, bitcoinWalletHistory, classifyBitcoinTransaction } from './bitcoin-history';
 
 const template: ActivityItem = {
   hash: 'tx',
@@ -27,6 +27,17 @@ const tx: ApiBtcTransaction = {
   ],
 };
 describe('account-level Bitcoin history', () => {
+  it('maps legacy Bitcoin entries onto the network-native asset without crossing ledgers', () => {
+    expect(bitcoinHistoryItems([{...template,assetId:'btc'}],'testnet4')).toEqual([template]);
+    expect(() => bitcoinHistoryItems([template],'mainnet')).toThrow();
+  });
+  it('rejects unrelated history and reconciles the latest detail status', () => {
+    const owned = new Set(['legacy']);
+    expect(() => classifyBitcoinTransaction({ ...tx, txid: 'other' }, owned, template)).toThrow();
+    expect(() => classifyBitcoinTransaction(tx, new Set(['other']), template)).toThrow();
+    expect(classifyBitcoinTransaction({ ...tx, confirmations: 0 }, owned, template).status).toBe('pending');
+    expect(classifyBitcoinTransaction({ ...tx, status: 'replaced', confirmations: 0 }, owned, template).status).toBe('replaced');
+  });
   it('does not count internal change as an external payment', () => {
     const result = classifyBitcoinTransaction(tx, new Set(['legacy', 'change']), template);
     expect(result.direction).toBe('out');

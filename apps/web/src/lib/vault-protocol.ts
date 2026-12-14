@@ -2,7 +2,7 @@ import type * as H from '@qd/hedera';
 import type { HederaSharedContext, PolicyBackup } from '@qd/wallet-core';
 import type { ConfirmationToken, SignatureResult, SigningPayload, SigningRequest } from '@qd/wallet-core';
 import type { BitcoinAddressType } from '@qd/blockchain';
-import type { BitcoinSharedContext } from '@qd/wallet-core';
+import type { BitcoinPeer, BitcoinPacket, BitcoinRoute, BitcoinSharedContext } from '@qd/wallet-core';
 import type {
   BitcoinEnrollment,
   BitcoinSharedPolicy,
@@ -12,6 +12,7 @@ import type {
   BitcoinConsent,
 } from '@qd/bitcoin';
 
+export type BitcoinRoom = { context: BitcoinSharedContext; participant: string };
 export type BitcoinNetworkName = 'mainnet' | 'testnet4';
 
 /** Typed message protocol between the UI thread and the KeyWorker. */
@@ -107,15 +108,23 @@ export interface VaultOps {
     res: { policy: H.HederaSharedPolicy; accountId?: string };
   };
 
+  btcSharedDirectory: {
+    req: BitcoinRoom & { peers?: BitcoinPeer[]; confirmation?: ConfirmationToken };
+    res: { peer: BitcoinPeer; digest?: string; pinned: boolean };
+  };
+  btcSharedSeal: { req: BitcoinRoom & {route: BitcoinRoute; value: unknown}; res: BitcoinPacket };
+  btcSharedOpen: { req: BitcoinRoom & {route: BitcoinRoute; packet: BitcoinPacket}; res: unknown };
+  btcSharedAllocations: { req: {policy: BitcoinSharedPolicy; events: {route: BitcoinRoute; packet: BitcoinPacket}[]}; res: number };
   btcSharedEnroll: {
-    req: { context: BitcoinSharedContext; participantId: string; derivationIndex: number };
+    req: { context: BitcoinSharedContext; participantId: string; confirmation: ConfirmationToken; derivationIndex: number };
     res: BitcoinEnrollment;
   };
   btcSharedPin: { req: { policy: BitcoinSharedPolicy; confirmation: ConfirmationToken }; res: { policyId: string } };
   btcSharedPlan: {
-    req: { policy: BitcoinSharedPolicy; highestUsed?: number };
-    res: { next: number; unavailable: string[] };
+    req: { policy: BitcoinSharedPolicy; highestUsed?: number; receiveUsed?: number; issueReceive?: boolean };
+    res: { next: number; candidate: number | null; receiveNext: number; issued?: number; unavailable: string[] };
   };
+  btcSharedOffer: { req: { policy: BitcoinSharedPolicy; proposal: SharedBitcoinProposal }; res: boolean };
   btcSharedApprove: {
     req: { policy: BitcoinSharedPolicy; proposal: SharedBitcoinProposal; confirmation: ConfirmationToken };
     res: { message: string; from: number; nonce: string };
@@ -143,9 +152,12 @@ export interface VaultOps {
     };
     res: { txid: string; raw: string; vsize: number };
   };
-  btcSharedStatus: { req: { policy: BitcoinSharedPolicy }; res: import('./bitcoin-worker').BitcoinSharedState };
+  btcSharedStatus: { req: { policy: BitcoinSharedPolicy }; res: {
+    next: number; reservations: Record<string,string>;
+    records: Record<string,{proposal: Pick<SharedBitcoinProposal,'id'|'amount'|'recipient'>; status: string}>;
+  } };
   btcSharedExport: { req: { policy: BitcoinSharedPolicy }; res: PolicyBackup };
-  btcSharedImport: { req: { backup: PolicyBackup; password: string }; res: { policy: BitcoinSharedPolicy } };
+  btcSharedImport: { req: { backup: PolicyBackup; password: string; walletId: string }; res: { policyId: string } };
   btcSharedSaved: {
     req: { policy: BitcoinSharedPolicy; id: string };
     res: { proposal: SharedBitcoinProposal; final?: { txid: string; raw: string; vsize: number } };
@@ -185,7 +197,7 @@ export interface VaultOps {
     res: { descriptor: string; xpub: string; fingerprint: string };
   };
   btcChangePlan: {
-    req: { account: number; network: BitcoinNetworkName; addressType: BitcoinAddressType; highestUsed?: number };
+    req: { account: number; network: BitcoinNetworkName; addressType: BitcoinAddressType; highestUsed?: number; root?: string };
     res: {
       address: string;
       index: number;
@@ -267,7 +279,7 @@ export interface VaultOps {
   /** Opens the bundle with the kept export key and creates the vault from the recovered phrase. */
   pwRestore: { req: { username: string; bundle: { version: number; nonce: string; ciphertext: string } }; res: { address: string } };
   /** Restores a native policy escrow through the same validation as a password backup. */
-  restoreNativePolicyEscrow: { req: { escrow: string }; res: { chain: 'bitcoin' | 'hedera'; policyId: string } };
+  restoreNativePolicyEscrow: { req: { escrow: string; chain: 'bitcoin' | 'hedera'; policyId: string }; res: { chain: 'bitcoin' | 'hedera'; policyId: string } };
   qdRestoreShareEscrow: {
     req: { escrow: string; expected: QdRestoreRequest['expected'] };
     res: { fingerprint: string; partyIndex: number };

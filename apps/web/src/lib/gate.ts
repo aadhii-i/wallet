@@ -22,7 +22,7 @@ export function useVaultGate(need: 'unlocked' | 'no-vault' | 'locked' | 'no-vaul
   const path = usePathname();
 
   useEffect(() => {
-    void refreshVaultStatus();
+    void refreshVaultStatus().catch(() => useSession.getState().set({ status: 'locked' }));
     const off = vault.onAutoLock(() => useSession.getState().set({ status: 'locked' }));
     return () => {
       off();

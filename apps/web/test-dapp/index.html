@@ -1,0 +1,15 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Sepolia checkout</title>
+<style>
+body{background:#102335;color:white;font:15px system-ui;padding:12px}
+input,button{padding:9px;margin:4px;border:0;border-radius:6px}
+button{background:#51dfc2;color:#102335;cursor:pointer}
+output{display:block;overflow-wrap:anywhere}
+</style>
+<strong>Sepolia checkout</strong>
+<button id="connect">Connect</button><button id="sign">Sign message</button><br>
+<input id="recipient" placeholder="0x recipient"><input id="amount" value="1000000000000" aria-label="Wei"> wei
+<button id="pay">Request payment</button><button id="receipt">Check receipt</button>
+<output>Connect to start</output>
+<script type="module" src="./provider.js"></script>
