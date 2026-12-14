@@ -139,4 +139,3 @@ Every member keeps the page open until it finishes. The page advances by
 itself (`dkgStep`, one idempotent action per poll). If a device reloads
 during the trial signatures, the ceremony stalls; the owner cancels and
 starts again.
-

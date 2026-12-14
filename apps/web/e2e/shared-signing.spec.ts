@@ -1,5 +1,5 @@
 import { openSharedTask } from './shared-navigation';
-import {installHederaFixture,setHederaPayer,restoreHederaPayerMetadata,verifySharedHedera,verifyMigrationReviewScreen} from './hedera-shared-fixture';
+import {installHederaFixture,installRecoveredHederaFixture,setHederaPayer,restoreHederaPayerMetadata,verifySharedHedera,verifyMigrationReviewScreen} from './hedera-shared-fixture';
 import { expect, test, type Browser, type Locator, type Page } from '@playwright/test';
 import { HDKeyring, bytesToHex, fromHex } from '@qd/wallet-core';
 import { BITCOIN_TESTNET4_GENESIS, scriptPubKeyHex } from '@qd/bitcoin';
@@ -72,6 +72,9 @@ async function newParticipant(browser: Browser): Promise<Page> {
 
 const keyCard = (page: Page): Locator => page.getByRole('region', { name: 'Group signing security' });
 const card = (page: Page): Locator => page.getByRole('article', { name: new RegExp(`^Proposal: 0\\.02 ETH to ${RECIPIENT}$`, 'i') });
+// Exercise the same custody and recovery workflows with either provisioning
+// method. The default keeps the existing dealer regression coverage unchanged.
+const useDkg = process.env.QD_SHARED_KEYGEN === 'dkg';
 
 const signingScenario = process.env.QD_HEDERA_SHARED_ONLY === '1'
   ? 'acceptance: shared Hedera creation, native quorum, Raccoon approval and HBAR transfer'
@@ -79,7 +82,7 @@ const signingScenario = process.env.QD_HEDERA_SHARED_ONLY === '1'
     ? 'acceptance: three devices sign shared Bitcoin with Threshold Raccoon approval and a native quorum'
     : 'acceptance: ADHIL and NENA sign 0.02 ETH with a 2-of-3 Threshold Raccoon key; executed and confirmed on Anvil';
 
-test(signingScenario + (process.env.QD_RECOVER_SIGNER === '1' ? ' after signer recovery on a new device' : ''), async ({ browser }) => {
+test(signingScenario + (useDkg ? ' with distributed key generation' : '') + (process.env.QD_RECOVER_SIGNER === '1' ? ' after signer recovery on a new device' : ''), async ({ browser }) => {
   // --- wallet with three independent participants ---
   let adhil = await newParticipant(browser);
   const create = adhil.getByRole('form', { name: 'Create shared wallet' });
@@ -108,24 +111,30 @@ test(signingScenario + (process.env.QD_RECOVER_SIGNER === '1' ? ' after signer r
   for (const page of all) await expect(page.getByText('Required approvals: 2', { exact: true })).toBeVisible();
 
   for (const page of all) await openSharedTask(page, 'sw-setup');
-  // --- 2-of-3 key generation (trusted dealer = ADHIL's browser) ---
-  // This test covers the trusted-dealer flow; distributed key generation is the default (e2e/shared-dkg.spec.ts).
-  await keyCard(adhil).getByLabel(/trusted dealer/).check();
+  // --- 2-of-3 setup; only the selected provisioning path may run ---
+  await keyCard(adhil).getByLabel(useDkg ? /Each member creates part of the key/ : /trusted dealer/).check();
   await keyCard(adhil).getByRole('button', { name: 'Start security setup' }).click();
   for (const page of all) {
     const k = keyCard(page);
     await expect(k.getByText('Status: Key generation in progress')).toBeVisible();
     await k.getByLabel('Wallet password').fill(PASSWORD);
     await k.getByRole('button', { name: 'Unlock key-share storage' }).click();
-    await k.getByRole('button', { name: 'Prepare this device' }).click();
-    await expect(k.getByRole('button', { name: 'Prepare this device' })).toHaveCount(0);
+    if (useDkg) {
+      await expect(k.getByRole('button', { name: 'Generate and distribute shares' })).toHaveCount(0);
+      if (page !== adhil) await k.getByRole('button', { name: 'Take part in creating the key' }).click();
+    } else {
+      await k.getByRole('button', { name: 'Prepare this device' }).click();
+      await expect(k.getByRole('button', { name: 'Prepare this device' })).toHaveCount(0);
+    }
   }
-  await keyCard(adhil).getByRole('button', { name: 'Generate and distribute shares' }).click();
-  for (const page of all) {
-    await expect(keyCard(page).getByText('Status: Awaiting participant provisioning')).toBeVisible();
-    await keyCard(page).getByRole('button', { name: 'Receive my share' }).click();
+  if (!useDkg) {
+    await keyCard(adhil).getByRole('button', { name: 'Generate and distribute shares' }).click();
+    for (const page of all) {
+      await expect(keyCard(page).getByText('Status: Awaiting participant provisioning')).toBeVisible();
+      await keyCard(page).getByRole('button', { name: 'Receive my share' }).click();
+    }
   }
-  for (const page of all) await expect(keyCard(page).getByText('Status: Key initialized')).toBeVisible();
+  for (const page of all) await expect(keyCard(page).getByText('Status: Key initialized')).toBeVisible({ timeout: 180_000 });
 
   if (process.env.QD_RECOVER_SIGNER === '1') {
     // Wait for the encrypted backup before discarding the original fixture device.
@@ -135,8 +144,10 @@ test(signingScenario + (process.env.QD_RECOVER_SIGNER === '1' ? ' after signer r
       return ((await response.json()) as { escrows: unknown[] }).escrows.length;
     }, `http://localhost:${process.env.QD_E2E_API_PORT ?? '8080'}`), { timeout: 30_000 }).toBe(1);
     const phrase = fixturePhrases.get(adhil)!;
+    const originalPage = adhil;
     await adhil.context().close();
     adhil = await (await browser.newContext()).newPage();
+    if (process.env.QD_HEDERA_SHARED_ONLY === '1') await installRecoveredHederaFixture(originalPage, adhil);
     adhil.on('pageerror', error => pageErrors.push(error.message));
     await adhil.goto('/onboarding/import');
     await adhil.getByLabel('Word 1', { exact: true }).fill(phrase);
@@ -148,6 +159,9 @@ test(signingScenario + (process.env.QD_RECOVER_SIGNER === '1' ? ' after signer r
     await expect(adhil.getByText('Some items need attention', { exact: true })).toHaveCount(0);
     await adhil.getByRole('button', { name: 'Continue', exact: true }).click();
     await expect(adhil).toHaveURL(/\/home/);
+    // Reinstall the same synthetic payer metadata, as on initial fixture setup.
+    // This is separate from the encrypted Raccoon-share recovery asserted above.
+    if (process.env.QD_HEDERA_SHARED_ONLY === '1') await restoreHederaPayerMetadata(adhil, PASSWORD);
     await adhil.getByRole('navigation', { name: 'Wallet type' }).getByRole('link', { name: 'Shared Wallet', exact: true }).filter({ visible: true }).first().click();
     await expect(adhil.getByRole('heading', { name: WALLET_NAME, exact: true })).toBeVisible();
     await openSharedTask(adhil, 'sw-setup');

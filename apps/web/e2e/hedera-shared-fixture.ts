@@ -33,6 +33,18 @@ export async function setHederaPayer(page: Page, words: string[]) {
   payerForPage.set(page, id);
   key.lock();
 }
+
+/** Reconnect a replacement browser to the same synthetic payer and simulator.
+ * The recovery phrase restores keys/shares, not a test-only Hedera account ID.
+ * Keep the existing payer identity; do not fabricate a replacement account.
+ */
+export async function installRecoveredHederaFixture(previous: Page, recovered: Page) {
+  const payer = payerForPage.get(previous);
+  if (!payer) throw new Error('Original browser has no Hedera payer fixture');
+  payerForPage.set(recovered, payer);
+  await installHederaFixture(recovered);
+}
+
 export async function restoreHederaPayerMetadata(page: Page, password: string) {
   await page.addInitScript((id) => {
     const raw = localStorage.getItem('qd-meta');
