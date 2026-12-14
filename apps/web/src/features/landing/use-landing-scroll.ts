@@ -67,17 +67,6 @@ export function useLandingScroll(
               scrub: 0.8,
             },
           });
-          gsap.to('[data-hero-glow]', {
-            y: 85,
-            scale: 1.15,
-            ease: 'none',
-            scrollTrigger: {
-              trigger: '[data-hero]',
-              start: 'top top',
-              end: 'bottom top',
-              scrub: 0.8,
-            },
-          });
           gsap.to('[data-security-scene]', {
             y: -12,
             scale: 1.02,
@@ -89,32 +78,6 @@ export function useLandingScroll(
               scrub: 0.8,
             },
           });
-          gsap.to('[data-phone-parallax]', {
-            y: 35,
-            ease: 'none',
-            scrollTrigger: {
-              trigger: '[data-hero]',
-              start: 'top top',
-              end: 'bottom top',
-              scrub: 0.8,
-            },
-          });
-          gsap.fromTo(
-            '[data-laptop-tilt]',
-            { rotationX: 8, rotationY: -12, z: -18 },
-            {
-              rotationX: 0,
-              rotationY: 0,
-              z: 0,
-              ease: 'none',
-              scrollTrigger: {
-                trigger: '[data-hero]',
-                start: 'top top',
-                end: 'center top',
-                scrub: 0.8,
-              },
-            },
-          );
           element
             .querySelectorAll<HTMLElement>('[data-reveal]')
             .forEach((section) => {

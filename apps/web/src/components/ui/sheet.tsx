@@ -2,7 +2,7 @@
 import * as Dialog from '@radix-ui/react-dialog';
 import { AnimatePresence, motion, useDragControls } from 'motion/react';
 import { X } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { t } from './motion';
 
 function useIsDesktop(): boolean {
@@ -40,6 +40,7 @@ export function Sheet({
 }) {
   const desktop = useIsDesktop();
   const drag = useDragControls();
+  const previousFocus = useRef<HTMLElement | null>(null);
   const close = () => dismissible && onOpenChange(false);
 
   return (
@@ -59,6 +60,16 @@ export function Sheet({
             <Dialog.Content
               asChild
               forceMount
+              onOpenAutoFocus={() => {
+                previousFocus.current = document.activeElement instanceof HTMLElement
+                  ? document.activeElement
+                  : null;
+              }}
+              onCloseAutoFocus={(event) => {
+                if (!previousFocus.current?.isConnected) return;
+                event.preventDefault();
+                previousFocus.current.focus({ preventScroll: true });
+              }}
               onEscapeKeyDown={(e) => !dismissible && e.preventDefault()}
               onPointerDownOutside={(e) => !dismissible && e.preventDefault()}
               {...(description ? {} : { 'aria-describedby': undefined })}

@@ -73,7 +73,7 @@ async function open(page: Page) {
   await page.goto('/onboarding');
   await expect(
     page.getByRole('heading', {
-      name: 'A multi-chain wallet. Built to adapt.',
+      name: 'Your keys. Your call.',
       exact: true,
     }),
   ).toBeVisible();
@@ -216,10 +216,13 @@ test('504px desktop panel has visible lightweight motion, pause/resume, and a se
   const landing = page.locator('[data-motion-active]');
   await expect(landing).toHaveAttribute('data-motion-active', 'true');
   await expect(landing).toHaveAttribute('data-enhanced-motion', 'false');
-  const laptop = page.locator('[data-laptop-tilt]');
+  const preview = page.locator('[data-dashboard-demo]');
+  const mark = page.locator('[data-hero] picture img');
+  await expect.poll(() => mark.evaluate((image: HTMLImageElement) => image.currentSrc))
+    .toMatch(/\/chamelo-wink\.gif$/);
   await expect
     .poll(() =>
-      laptop.evaluate((element) =>
+      preview.evaluate((element) =>
         element
           .getAnimations()
           .some((animation) => animation.playState === 'running'),
@@ -237,15 +240,17 @@ test('504px desktop panel has visible lightweight motion, pause/resume, and a se
     .getByRole('button', { name: 'Pause animations', exact: true })
     .click();
   await expect(landing).toHaveAttribute('data-motion-active', 'false');
+  await expect.poll(() => mark.evaluate((image: HTMLImageElement) => image.currentSrc))
+    .toMatch(/\/chamelo-static\.webp$/);
   await expect
-    .poll(() => laptop.evaluate((element) => element.getAnimations().length))
+    .poll(() => preview.evaluate((element) => element.getAnimations().length))
     .toBe(0);
   await page
     .getByRole('button', { name: 'Play animations', exact: true })
     .click();
   await expect
     .poll(() =>
-      laptop.evaluate((element) =>
+      preview.evaluate((element) =>
         element
           .getAnimations()
           .some((animation) => animation.playState === 'running'),
