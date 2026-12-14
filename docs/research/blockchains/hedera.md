@@ -1,0 +1,10 @@
+# Hedera research entry
+
+- **Current native authority:** conventional threshold keys, with application-level Raccoon approval; native Hedera does not validate that approval. See [ADR 0023](../../adr/0023-shared-hedera-native-threshold-and-raccoon.md) and [shared implementation](../../../packages/hedera/src/shared.ts). Historical dealer-only wording in that ADR predates the selected DKG integration.
+- **Proposed integration:** immutable contract-controlled HBAR custody with complete on-chain Raccoon verification. This changes the asset-holder/authorization boundary without claiming a new Hedera consensus signature scheme. Alternative native conventional thresholds retain the documented bypass; a consensus change is a separate protocol-level alternative.
+- **Theory/security correspondence:** use the existing equations/encodings and exact norm bound. Published TRaccoon results are not automatically proofs for this custom DKG/derivation/identity stack. Malicious-participant, distribution, recovery and native-admin obligations remain open.
+- **Evidence:** [Phase 1](../../security/hedera-raccoon-integration.md), [Phase 2](../../security/hedera-raccoon-compatibility/00-summary.md), and [Phase 2B](../../security/hedera-raccoon-compatibility/phase-2b/02-docker-startup-inventory.md). The earlier 145 receipts are Anvil reference results, not Hiero execution.
+- **Current status:** Docker launch hit the memory stop condition before inventory. Hiero deployment/ingest, native authority and restricted HBAR withdrawal are NOT RUN/BLOCKED. Phase 3 remains NO-GO. No conventional admin rescue or weaker fallback was added.
+- **Version/provenance:** target consensus v0.79.4 at the pinned commit; relay 0.82.0 and source/default limits are retained in the earlier environment evidence. Failed distribution probes remain historical observations, not newly repeated checks.
+
+Central claims HED-001, HED-002 and ENV-001 through ENV-006 identify the current evidence and gaps. A real runtime qualification, independent crypto/contract review and explicit deployment approval are still required.
