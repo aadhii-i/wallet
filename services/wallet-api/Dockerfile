@@ -1,7 +1,7 @@
 # syntax=docker/dockerfile:1
 
 # ---- build stage -----------------------------------------------------------
-FROM golang:1.26.12-bookworm AS build
+FROM golang:1.26.12-bookworm@sha256:3b99e9aac875be108f84977411858dff8155b1ee26f154a4c025139f7b3353ff AS build
 ENV GOTOOLCHAIN=local
 WORKDIR /src
 
@@ -15,7 +15,7 @@ RUN go build -trimpath -ldflags="-s -w" -o /out/wallet-api ./cmd/wallet-api
 
 # ---- runtime stage ----------------------------------------------------------
 # distroless static, non-root, no shell.
-FROM gcr.io/distroless/static-debian12:nonroot AS runtime
+FROM gcr.io/distroless/static-debian12:nonroot@sha256:afa5c872c891853ca7fcf1f12c3edb23f7eeef36189728842dd51042ff57f7ab AS runtime
 
 WORKDIR /app
 COPY --from=build /out/wallet-api /app/wallet-api

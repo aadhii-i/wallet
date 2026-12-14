@@ -16,14 +16,14 @@ jobs:
     runs-on: ubuntu-latest
     permissions: { contents: read }
     steps:
-      - uses: actions/checkout@v4 # TODO(M8): pin all actions by commit SHA (spec §28)
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with: { node-version: 24 }
       - run: corepack enable
       - run: pnpm install --frozen-lockfile
       - run: pnpm -r typecheck
       - name: Install Anvil
-        uses: foundry-rs/foundry-toolchain@v1
+        uses: foundry-rs/foundry-toolchain@dba66c27052e63476d886f22216e119ba7e615bf # v1
       - name: Unit + Anvil integration tests
         run: |
           anvil --port 8545 --chain-id 31337 --silent &
@@ -36,13 +36,13 @@ jobs:
     defaults: { run: { working-directory: services/wallet-api } }
     services:
       postgres:
-        image: postgres:16-alpine
+        image: postgres:16-alpine@sha256:38fc304aa5b136f221507ef048367b45c83eb46f171b72bb944de128966a79d6
         env: { POSTGRES_USER: qd, POSTGRES_PASSWORD: qd, POSTGRES_DB: qd }
         ports: ["5432:5432"]
         options: --health-cmd "pg_isready -U qd" --health-interval 5s --health-retries 20
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
         with: { go-version-file: services/wallet-api/go.mod, cache-dependency-path: services/wallet-api/go.sum }
       - run: test -z "$(gofmt -l .)"
       - run: go vet ./...
@@ -57,12 +57,12 @@ jobs:
     runs-on: ubuntu-latest
     permissions: { contents: read }
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with: { node-version: 24 }
-      - uses: actions/setup-go@v5
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
         with: { go-version-file: services/wallet-api/go.mod, cache-dependency-path: services/wallet-api/go.sum }
-      - uses: foundry-rs/foundry-toolchain@v1
+      - uses: foundry-rs/foundry-toolchain@dba66c27052e63476d886f22216e119ba7e615bf # v1
       - run: corepack enable && pnpm install --frozen-lockfile
       - run: cp apps/web/.env.example apps/web/.env.local && pnpm --filter @qd/web build
       - run: npx playwright install --with-deps chromium
@@ -115,7 +115,7 @@ jobs:
         env:
           ANVIL_RPC_URL: http://127.0.0.1:8545
           E2E_API_URL: http://localhost:8080
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         if: failure()
         with: { name: playwright-traces, path: apps/web/test-results }
 
@@ -123,9 +123,9 @@ jobs:
     runs-on: ubuntu-latest
     permissions: { contents: read }
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with: { fetch-depth: 0 }
-      - uses: gitleaks/gitleaks-action@v2
+      - uses: gitleaks/gitleaks-action@ff98106e4c7b2bc287b24eaf42907196329070c7 # v2
         env: { GITHUB_TOKEN: "${{ secrets.GITHUB_TOKEN }}" }
       # Exceptions, each with a reason and an expiry: osv-scanner.toml.
       - uses: google/osv-scanner-action/osv-scanner-action@32d3cd482bdadfb38b186c0ad1b031902d55d932 # v2.7.1

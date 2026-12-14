@@ -5,7 +5,8 @@
   "type": "module",
   "sideEffects": false,
   "exports": {
-    ".": "./src/index.ts"
+    ".": "./src/index.ts",
+    "./personal": "./src/personal.ts"
   },
   "scripts": {
     "typecheck": "pnpm --dir ../qd-crypto run types && tsc -p tsconfig.json",
