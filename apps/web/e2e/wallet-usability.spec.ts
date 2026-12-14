@@ -66,6 +66,12 @@ test('asset inspection, focused payment review, desktop space and Hedera guidanc
   if (info.project.name === 'desktop')
     expect((await page.locator('main').boundingBox())!.width).toBeGreaterThan(900);
   await navigate(page, 'Assets');
+  const manager = page.getByText('Manage ERC-20 tokens and allowances', { exact: true });
+  await manager.click();
+  await expect(page.getByLabel('Token contract on Ethereum')).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Review import', exact: true })).toBeEnabled();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  await manager.click();
   await page
     .getByRole('button')
     .filter({ has: page.getByText('Ether', { exact: true }) })
