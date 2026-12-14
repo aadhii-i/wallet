@@ -19,7 +19,7 @@ import {
   Users,
   X,
 } from 'lucide-react';
-import { Logo } from '@/components/wallet/logo';
+import { ChameloMark, Logo } from '@/components/wallet/logo';
 import styles from './wallet-landing.module.css';
 import motionStyles from './landing-motion.module.css';
 import { TiltCard } from '@/components/ui/tilt-card';
@@ -80,7 +80,7 @@ export function WalletLanding({ preview = false }: { preview?: boolean }) {
               className={styles.brand}
               aria-label="Chamelo welcome"
             >
-              <Logo size={39} />
+              <Logo size={39} animated={animate} />
             </Link>
             <nav className={styles.desktopNav} aria-label="Main navigation">
               <a href="#features">Features</a>
@@ -195,7 +195,9 @@ export function WalletLanding({ preview = false }: { preview?: boolean }) {
                   <Globe2 size={15} /> In your browser. On your phone or laptop.
                 </span>
               </div>
-              <DashboardDemo enabled={animate} />
+              <div className={styles.heroMark}>
+                <ChameloMark size={480} alt="" animated={animate} />
+              </div>
             </section>
             <section
               id="features"
@@ -218,6 +220,9 @@ export function WalletLanding({ preview = false }: { preview?: boolean }) {
                 </div>
               ))}
             </section>
+            <div className={styles.walletPreview}>
+              <DashboardDemo enabled={animate} />
+            </div>
             <ThresholdStory />
             <section
               id="chains"
@@ -331,7 +336,7 @@ export function WalletLanding({ preview = false }: { preview?: boolean }) {
             </section>
           </main>
           <footer className={styles.footer}>
-            <Logo size={26} />
+            <Logo size={26} animated={animate} />
             <p>Adapt to more. Stay in control.</p>
             <a href="#main-content">Back to top ↑</a>
           </footer>
