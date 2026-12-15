@@ -1,4 +1,5 @@
 'use client';
+import { getAddress } from 'viem';
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { AnimatePresence, motion } from 'motion/react';
@@ -15,7 +16,7 @@ import {
   type FeeQuote,
   type FeeTier,
   type ReviewSummary,
-  type WalletError,
+  WalletError,
 } from '@qd/blockchain';
 import type { EvmFeeParams, EvmUnsignedTx } from '@qd/evm';
 import type { EvmNetwork } from '@qd/blockchain';
@@ -476,6 +477,12 @@ function ReviewAndSend(props: {
       // The RPC must serve this network's chain before anything is built or signed.
       await adapter.getChainStatus();
       const intent = { from, to, asset, amount };
+      if (asset.contract && !asset.verified) {
+        const live = await adapter.inspectToken(asset.contract, getAddress(from));
+        if (live.asset.decimals !== asset.decimals || live.asset.symbol !== asset.symbol ||
+            live.balance < amount) throw new Error('Imported token metadata or balance changed');
+      }
+      if (asset.contract) await adapter.simulateTokenTransfer(intent);
       const quote = await adapter.estimateFee(intent);
       const unsigned = await adapter.buildTransaction(intent, quote.options[tier]);
       const review = adapter.describe(unsigned);
@@ -543,8 +550,10 @@ function ReviewAndSend(props: {
     return p ? formatUsdCents(toUsdCents(value, a.decimals, p)) : null;
   };
 
+  const submitted = useRef<typeof prepared>(null);
   const confirm = async () => {
-    if (!prepared) return;
+    if (!prepared || submitted.current === prepared) return;
+    submitted.current = prepared;
     dispatch({ type: 'CONFIRM' });
     props.onStatus();
     let signed;
@@ -586,8 +595,18 @@ function ReviewAndSend(props: {
       upsertLocalTx({ ...local, status: final.status, ...(final.fee !== undefined ? { fee: final.fee.toString() } : {}) });
       void qc.invalidateQueries({ queryKey: ['holdings'] });
       if (final.status === 'confirmed') {
+        if (asset.contract && !(await adapter.hasTransferEvent(hash, {
+          asset, from, to: local.to, amount: prepared.review.amount,
+        }).catch(() => false))) {
+          dispatch({ type: 'TX_FAILED', error: new WalletError({
+            code: 'BROADCAST_UNKNOWN', userTitle: 'Token delivery unverified',
+            userMessage: 'The transaction confirmed but the expected transfer could not be verified. Check balances before sending again.',
+            fundsMoved: 'unknown', retryable: false,
+          }) });
+          return;
+        }
         dispatch({ type: 'TX_CONFIRMED' });
-        toast.success('Transaction confirmed', `${formatDisplay(prepared.review.amount, asset.decimals)} ${asset.symbol} sent`);
+        toast.success('Transaction confirmed', `${formatUnits(prepared.review.amount, asset.decimals)} ${asset.symbol} sent`);
         navigator.vibrate?.([10, 40, 10]);
       } else if (final.status === 'failed') {
         dispatch({ type: 'TX_FAILED', error: mapError(new Error('execution reverted'), 'track') });
@@ -657,6 +676,12 @@ function ReviewAndSend(props: {
               </span>
             </ReviewRow>
             <ReviewRow label="Asset">{review.asset.name}</ReviewRow>
+            {review.asset.contract && <>
+              <ReviewRow label={review.asset.verified ? 'Contract' : 'Unverified contract'}>
+                <span className="break-all">{review.asset.contract}</span>
+              </ReviewRow>
+              <ReviewRow label="Exact amount">{formatUnits(review.amount, review.asset.decimals)}</ReviewRow>
+            </>}
             <ReviewRow label="Network">
               <span className="inline-flex items-center gap-1.5">
                 <NetworkDot network={network} size={16} /> {network.name}

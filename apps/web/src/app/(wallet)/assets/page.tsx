@@ -1,6 +1,9 @@
 'use client';
 import { useState } from 'react';
 import { AssetDetails } from '@/components/wallet/asset-details';
+import { TokenManager } from '@/features/token-manager';
+import { NftManager } from '@/features/nft-manager';
+import { HederaTokens } from '@/features/hedera-tokens';
 import { ReceiveSheet } from '@/components/wallet/receive-sheet';
 import { useSelectedAccount } from '@/lib/store';
 import { AssetList } from '@/components/wallet/asset-list';
@@ -19,7 +22,7 @@ export default function AssetsPage() {
   const [showZero, setShowZero] = useState(false);
   const filtered = valued?.filter(
     (holding) =>
-      (showZero || holding.asset.kind === 'native' || (holding.balance ?? 0n) > 0n) &&
+      (showZero || !holding.asset.verified || holding.asset.kind === 'native' || (holding.balance ?? 0n) > 0n) &&
       `${holding.asset.name} ${holding.asset.symbol}`
         .toLowerCase()
         .includes(search.trim().toLowerCase()),
@@ -32,6 +35,9 @@ export default function AssetsPage() {
         Your assets on {network.name}. Select an asset to see its balance, activity and payment
         options.
       </p>
+      {network.family === 'evm' && account && <TokenManager key={network.id + account.address} account={account} />}
+      {network.family === 'evm' && account && <NftManager key={network.id + account.address} account={account} />}
+      {network.family === 'hedera' && address && account && <HederaTokens key={network.id + address + account.index} chain={network.hedera.chain} account={address} index={account.index} />}
       <div className="rounded-3xl border border-line bg-surface p-4 sm:p-6">
         <label htmlFor="asset-search" className="mb-2 block text-sm font-medium">
           Find an asset

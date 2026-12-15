@@ -41,7 +41,7 @@ export function encryptPolicyEscrow(chain: PolicyChain, policyId: string, payloa
   return { format: POLICY_ESCROW_FORMAT, v: 1, chain, policyId, cipher: { alg: 'aes-256-gcm', iv }, ct: toBase64Url(ct) };
 }
 
-export function parsePolicyEscrow(text: string): PolicyEscrow {
+export function parsePolicyEscrow(text: string, expected?: Pick<PolicyEscrow, 'chain' | 'policyId'>): PolicyEscrow {
   if (text.length > MAX_POLICY_ESCROW_BYTES) throw new Error('policy escrow: too large');
   const o = JSON.parse(text) as Partial<PolicyEscrow> | null;
   if (!o || o.format !== POLICY_ESCROW_FORMAT || o.v !== 1 || typeof o.chain !== 'string' || typeof o.policyId !== 'string' ||
@@ -49,6 +49,8 @@ export function parsePolicyEscrow(text: string): PolicyEscrow {
     throw new Error('policy escrow: invalid');
   }
   assertIds(o.chain, o.policyId);
+  if (expected && (expected.chain !== o.chain || expected.policyId !== o.policyId))
+    throw new Error('policy escrow: recovery record mismatch');
   return { format: POLICY_ESCROW_FORMAT, v: 1, chain: o.chain, policyId: o.policyId, cipher: { alg: 'aes-256-gcm', iv: o.cipher.iv }, ct: o.ct };
 }
 

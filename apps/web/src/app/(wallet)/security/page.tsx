@@ -146,12 +146,16 @@ function ChangePasswordSheet({ open, onOpenChange }: { open: boolean; onOpenChan
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   // ADR 0025: password login uses the wallet password, so it must follow a change.
+  const [localOnly, setLocalOnly] = useState(false);
   const recovery = useQuery({ queryKey: ['recovery-status'], queryFn: async () => (await getApi()).recoveryStatus(), enabled: open, retry: false });
-  const loginUsername = recovery.data?.password.enabled ? recovery.data.password.username : undefined;
+  const unknown = !recovery.isSuccess || recovery.fetchStatus !== 'idle' ||
+    (recovery.data.password.enabled && !recovery.data.password.username);
+  const loginUsername = !unknown && recovery.data?.password.enabled ? recovery.data.password.username : undefined;
   const weakForLogin = !!loginUsername && pw.length > 0 && !isRecoveryPasswordStrong(pw);
   useEffect(() => {
     if (!open) {
       setOld('');
+      setLocalOnly(false);
       setPw('');
       setPw2('');
       setError(null);
@@ -162,12 +166,16 @@ function ChangePasswordSheet({ open, onOpenChange }: { open: boolean; onOpenChan
       <form
         onSubmit={async (e) => {
           e.preventDefault();
+          if (busy || (unknown && !localOnly) || weakForLogin || pw !== pw2) return;
           setBusy(true);
           setError(null);
           try {
             await vault.call('changePassword', { oldPassword: oldPw, newPassword: pw });
-          } catch {
-            setError('Current password is incorrect');
+          } catch (error) {
+            const code = (error as { code?: string })?.code;
+            setError(code === 'WRONG_PASSWORD' ? 'Current password is incorrect' :
+              code === 'STORE_LOCKED' ? 'Share storage uses a different password. Preserve both passwords and backups.' :
+              'Password change could not be confirmed. Keep both passwords and check unlock before retrying.');
             setBusy(false);
             return;
           }
@@ -176,10 +184,10 @@ function ChangePasswordSheet({ open, onOpenChange }: { open: boolean; onOpenChan
               await enrolPasswordRecovery(loginUsername, pw);
               toast.success('Password changed', 'Password login now uses the new password.');
             } catch {
-              toast.error('Password changed, but password login still uses the old one', 'Update it in Settings → Recovery, or turn it off.');
+              toast.error('Local password changed. Password login update unconfirmed.', 'Keep both passwords and verify password login in Recovery.');
             }
           } else {
-            toast.success('Password changed');
+            toast.success(unknown ? 'Device password changed. Password login was not updated.' : 'Password changed');
           }
           setBusy(false);
           onOpenChange(false);
@@ -190,7 +198,11 @@ function ChangePasswordSheet({ open, onOpenChange }: { open: boolean; onOpenChan
         <StrengthMeter password={pw} />
         <PasswordInput id="new-pw2" label="Confirm new password" value={pw2} onChange={setPw2} error={pw2 && pw !== pw2 ? 'Passwords don’t match' : null} />
         {weakForLogin && <p className="mb-3 text-sm text-danger">Password login is on: use at least 12 characters mixing letters, numbers and symbols.</p>}
-        <Button type="submit" block size="lg" disabled={!oldPw || !checkPasswordStrength(pw).ok || pw !== pw2 || weakForLogin} loading={busy} loadingText="Re-encrypting…">
+        {unknown && <label className="mb-3 block text-sm">
+          <input type="checkbox" checked={localOnly} onChange={e => setLocalOnly(e.target.checked)} /> Change only this device.
+          Password login status is unconfirmed. Keep your old password for recovery.
+        </label>}
+        <Button type="submit" block size="lg" disabled={!oldPw || !checkPasswordStrength(pw).ok || pw !== pw2 || weakForLogin || (unknown && !localOnly)} loading={busy} loadingText="Re-encrypting…">
           Change password
         </Button>
       </form>

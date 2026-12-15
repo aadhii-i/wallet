@@ -5,7 +5,7 @@ export interface LocalRemovalSafety {
   bitcoinTransactions: boolean;
 }
 
-function hasRecord(name: string, protectedRecord: (value: unknown) => boolean): Promise<boolean> {
+function hasRecord(name: string, protectedRecord: (value: unknown, key: IDBValidKey) => boolean): Promise<boolean> {
   return new Promise((resolve, reject) => {
     const request = indexedDB.open(name, 1);
     request.onupgradeneeded = () => request.result.createObjectStore('kv');
@@ -17,7 +17,7 @@ function hasRecord(name: string, protectedRecord: (value: unknown) => boolean): 
       const cursor = transaction.objectStore('kv').openCursor();
       cursor.onsuccess = () => {
         if (!cursor.result) return;
-        if (protectedRecord(cursor.result.value)) found = true;
+        if (protectedRecord(cursor.result.value, cursor.result.key)) found = true;
         else cursor.result.continue();
       };
       transaction.oncomplete = () => {
@@ -50,12 +50,13 @@ export function protectedBitcoinRecord(value: unknown): boolean {
 }
 
 export async function localRemovalSafety(): Promise<LocalRemovalSafety> {
-  const [shares, hedera, bitcoinTransactions] = await Promise.all([
+  const [shares, hedera, bitcoinTransactions, migrated] = await Promise.all([
     hasRecord('qd-shares', () => true),
     hasRecord('qd-hedera-shared', () => true),
     hasRecord('qd-bitcoin', protectedBitcoinRecord),
+    hasRecord('qd-vault', (_, key) => key === 'qdShareStore'),
   ]);
-  return { sharedRecords: shares || hedera, bitcoinTransactions };
+  return { sharedRecords: shares || migrated || hedera, bitcoinTransactions };
 }
 
 export function removalBlockers(local: LocalRemovalSafety, sharedWalletCount: number): string[] {

@@ -105,7 +105,7 @@ export async function restoreAfterRecovery(unlockStorage?: () => Promise<unknown
     if (escrows.length > 0) await prepareStorage();
     for (const p of escrows) {
       try {
-        await vault.call('restoreNativePolicyEscrow', { escrow: p.envelope });
+        await vault.call('restoreNativePolicyEscrow', { escrow: p.envelope, chain: p.chain, policyId: p.policyId });
         report.policies++;
       } catch (err) {
         report.problems.push(`${p.chain} policy ${p.policyId.slice(0, 8)}: ${codeOf(err)}`);

@@ -67,7 +67,8 @@ const csp = [
   "img-src 'self' data: blob:",
   "font-src 'self'",
   // RPC traffic goes through the API proxy; custom RPCs are an explicit user setting.
-  `connect-src 'self' ${apiOrigin} ${hederaConnectSrc} http://127.0.0.1:8545 http://localhost:8545${isDev ? ' ws://localhost:3000' : ''}`,
+  `connect-src 'self' https://ipfs.io/ipfs/ ${apiOrigin} ${hederaConnectSrc} http://127.0.0.1:8545 http://localhost:8545${isDev ? ' ws://localhost:3000 wss://relay.walletconnect.com wss://relay.walletconnect.org https://verify.walletconnect.com https://verify.walletconnect.org' : ''}`,
+  ...(isDev ? ["frame-src 'self' http://127.0.0.1:5174"] : []),
   "worker-src 'self' blob:",
   "frame-ancestors 'none'",
   "base-uri 'none'",

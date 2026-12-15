@@ -30,6 +30,8 @@ interface MetaState {
   selectedIndex: number;
   networkId: string;
   customRpc: Record<string, string>;
+  importedTokens: Record<string, string[]>;
+  setToken(network: string, contract: string, visible: boolean): void;
   autoLockMinutes: number;
   walletApiId?: string;
   /** lowercase account address → lowercase recipients previously sent to. */
@@ -75,6 +77,7 @@ const initial = {
   selectedIndex: 0,
   networkId: DEFAULT_NETWORK,
   customRpc: {} as Record<string, string>,
+  importedTokens: {} as Record<string, string[]>,
   autoLockMinutes: 15,
   knownRecipients: {} as Record<string, string[]>,
   localTxs: [] as LocalTx[],
@@ -97,6 +100,12 @@ export const useMeta = create<MetaState>()(
       setAccountApiId: (index, apiId) => set((s) => ({ accounts: s.accounts.map((a) => (a.index === index ? { ...a, apiId } : a)) })),
       selectAccount: (selectedIndex) => set({ selectedIndex }),
       selectNetwork: (networkId) => set({ networkId }),
+      setToken: (network, contract, visible) => set(state => {
+        const addresses = new Set(state.importedTokens[network] ?? []);
+        if (visible) addresses.add(contract.toLowerCase());
+        else addresses.delete(contract.toLowerCase());
+        return { importedTokens: { ...state.importedTokens, [network]: [...addresses] } };
+      }),
       setCustomRpc: (networkId, url) =>
         set((s) => {
           const next = { ...s.customRpc };

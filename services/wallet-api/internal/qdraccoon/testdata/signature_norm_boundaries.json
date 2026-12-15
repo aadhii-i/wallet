@@ -1,0 +1,24 @@
+{
+  "description": "Public synthetic norm inputs, not valid signatures or secret material. Shared by TypeScript and Go; the bound is also pinned in Solidity.",
+  "normBoundSq": "392795713433239459143880802304",
+  "cases": [
+    {
+      "name": "one below the bound",
+      "delta": -1,
+      "accept": true,
+      "z": [274912291586048, 274912291586048, 274912291586048, 274912291586048, 274912291586048, 122114180617068, 12776450, 3462, 78, 11, 3, 1]
+    },
+    {
+      "name": "exactly at the bound",
+      "delta": 0,
+      "accept": true,
+      "z": [274912291586048, 274912291586048, 274912291586048, 274912291586048, 274912291586048, 122114180617068, 12776450, 3462, 78, 11, 3, 1, 1]
+    },
+    {
+      "name": "one above the bound",
+      "delta": 1,
+      "accept": false,
+      "z": [274912291586048, 274912291586048, 274912291586048, 274912291586048, 274912291586048, 122114180617068, 12776450, 3462, 78, 11, 3, 1, 1, 1]
+    }
+  ]
+}

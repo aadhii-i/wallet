@@ -1,3 +1,4 @@
+import { MessageSync } from './message-sync';
 import {
   nativeMigrationApprovalMessage,
   type NativeMigrationView,
@@ -126,11 +127,24 @@ function b64url(bytes: Uint8Array): string {
   return btoa(s).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
 }
 
+type BitcoinRelayRow = {
+  id: string; from: string; kind: string; session: string;
+  payload: string; signature: string; createdAt: string;
+};
+function privateBitcoinRow(row: BitcoinRelayRow) {
+  try {
+    const body = JSON.parse(new TextDecoder().decode(fromB64url(row.payload)));
+    return row.kind==='channel' ? Object.keys(body).sort().join(',')==='id,kem,verify'
+      : body.v==='btc-private-1' && Object.keys(body).sort().join(',')==='boxes,data,iv,roster,signature,v';
+  } catch { return false; }
+}
+
 /**
  * Typed client for wallet-api. Handles device-key login/registration, cookie or
  * bearer sessions, CSRF headers and one transparent re-auth on 401.
  */
 export class ApiClient {
+  private sync = new MessageSync();
   private csrfToken: string | undefined;
   private session: Session | undefined;
   private authInFlight: Promise<Session> | undefined;
@@ -348,6 +362,7 @@ export class ApiClient {
   }
 
   private async adopt(s: Session): Promise<Session> {
+    this.sync = new MessageSync();
     this.session = s;
     if (s.csrfToken) this.csrfToken = s.csrfToken;
     if (this.opts.clientType === 'mobile' && s.accessToken && s.refreshToken) {
@@ -360,6 +375,7 @@ export class ApiClient {
     try {
       await this.json('POST', '/v1/auth/logout');
     } finally {
+      this.sync = new MessageSync();
       this.session = undefined;
       this.csrfToken = undefined;
       await this.opts.tokenStore?.set(null);
@@ -402,6 +418,7 @@ export class ApiClient {
     const payload = body === undefined ? undefined : JSON.stringify(body);
     let res = await this.raw(method, path, payload, { auth, headers });
     if (res.status === 401 && auth) {
+      this.sync = new MessageSync();
       this.session = undefined;
       await this.ensureSession();
       res = await this.raw(method, path, payload, { auth, headers });
@@ -509,6 +526,10 @@ export class ApiClient {
   btcTransaction(network: BitcoinNetworkName, hash: string) {
     return this.json<ApiBtcTransaction>('GET', `/v1/btc/${network}/tx/${encodeURIComponent(hash)}`);
   }
+  btcOutspend(network: BitcoinNetworkName, hash: string, vout: number) {
+    return this.json<{ spent: false } | { spent: true; txid: string; vin: number }>(
+      'GET', `/v1/btc/${network}/tx/${encodeURIComponent(hash)}/outspend/${vout}`);
+  }
   btcRawTransaction(network: BitcoinNetworkName, hash: string) {
     return this.json<{ raw: string }>('GET', `/v1/btc/${network}/tx/${encodeURIComponent(hash)}/raw`);
   }
@@ -519,24 +540,41 @@ export class ApiClient {
     return this.json<{ genesis: string }>('GET', `/v1/btc/${network}/identity`);
   }
 
-  bitcoinSharedMessages(walletId: string, accountId: string, session = 'enrollment') {
-    return this.json<{
-      messages: {
-        id: string;
-        from: string;
-        kind: string;
-        session: string;
-        payload: string;
-        signature: string;
-        createdAt: string;
-      }[];
-    }>(
-      'GET',
-      `/v1/shared-wallets/${encodeURIComponent(walletId)}/bitcoin/${encodeURIComponent(accountId)}?session=${encodeURIComponent(session)}`,
-    );
+  async bitcoinSharedMessages(walletId: string, accountId: string, session = 'enrollment') {
+    const path = '/v1/shared-wallets/'+encodeURIComponent(walletId)+'/bitcoin/'+encodeURIComponent(accountId)
+      +'?session='+encodeURIComponent(session);
+    await this.ensureSession();
+    const messages = await this.sync.read<BitcoinRelayRow>(path,url=>this.json('GET',url),privateBitcoinRow);
+    return {messages};
   }
 
   async postBitcoinShared(
+    walletId:string, accountId:string, keygenId:string, membershipVersion:number, kind:string, session:string, content:unknown,
+  ) {
+    // Reject accidental plaintext before device signing or any network activity.
+    const body=content as Record<string,unknown>;
+    const keys=Object.keys(body ?? {}).sort().join(',');
+    if(kind==='channel') {
+      if(session!=='enrollment' || keys!=='id,kem,verify' ||
+         ![body.id,body.kem,body.verify].every(s=>typeof s==='string')) throw Error('Invalid Bitcoin public identity');
+    } else if (keys!=='boxes,data,iv,roster,signature,v' || body.v!=='btc-private-1' ||
+               !Array.isArray(body.boxes) || body.boxes.length<2 ||
+               ![body.data,body.iv,body.roster,body.signature].every(s=>typeof s==='string') ||
+               !body.boxes.every(b=>Array.isArray(b) && b.length===2 && b.every(s=>typeof s==='string'))) {
+      throw Error('Encrypted Bitcoin packet required');
+    }
+    return this.sendBitcoinRecord(walletId,accountId,keygenId,membershipVersion,kind,session,content);
+  }
+
+  async postBitcoinMigrationRecord(
+    walletId:string, accountId:string, keygenId:string, membershipVersion:number, kind:string, session:string, content:unknown,
+  ) {
+    if (session==='enrollment' ? kind!=='disclose' : !['approve','r1','r2','r3','partial','final'].includes(kind))
+      throw Error('Invalid Bitcoin migration record');
+    return this.sendBitcoinRecord(walletId,accountId,keygenId,membershipVersion,kind,session,content);
+  }
+
+  private async sendBitcoinRecord(
     walletId: string,
     accountId: string,
     keygenId: string,
@@ -561,7 +599,7 @@ export class ApiClient {
     const signature = await this.deviceSign(message);
     return this.json(
       'POST',
-      `/v1/shared-wallets/${encodeURIComponent(walletId)}/bitcoin/${encodeURIComponent(accountId)}`,
+      `/v1/shared-wallets/${encodeURIComponent(walletId)}/bitcoin/${encodeURIComponent(accountId)}?receipt=id`,
       { keygenId, membershipVersion, kind, session, payload, signature },
     );
   }
@@ -878,7 +916,11 @@ export class ApiClient {
   // ---------- distributed key generation (ADR 0027) ----------
 
   async dkgMessages(walletId: string, keygenId: string, kind: DkgKind): Promise<DkgMessage[]> {
-    return (await this.json<{ messages: DkgMessage[] }>('GET', this.keygenPath(walletId, keygenId, `/dkg/${kind}`))).messages;
+    const path = this.keygenPath(walletId,keygenId,`/dkg/${kind}`);
+    // Never retain the ceremony's per-recipient envelopes beyond their request.
+    if (kind==='envelope') return (await this.json<{messages:DkgMessage[]}>('GET',path)).messages;
+    await this.ensureSession();
+    return this.sync.read<DkgMessage>(path,url=>this.json('GET',url),row=>row.kind===kind);
   }
 
   dkgSubmit(walletId: string, keygenId: string, m: { kind: DkgKind; to?: number; setIndex?: number; payload: Uint8Array; signature?: string }) {

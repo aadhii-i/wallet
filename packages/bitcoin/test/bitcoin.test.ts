@@ -47,6 +47,12 @@ describe('coin selection', () => {
     expect(sel.total).toBe(50_000n + sel.fee + sel.change);
   });
 
+  it('rejects dust at selection using the recipient script policy', () => {
+    const coins = [utxo(address, 50000n)];
+    expect(() => selectCoins(coins, 329n, 1, 'p2wpkh', 'p2tr')).toThrow(/dust/);
+    expect(selectCoins(coins, 294n, 1, 'p2wpkh', 'p2wpkh').change).toBeGreaterThan(0n);
+  });
+
   it('folds dust change into the fee', () => {
     // 50_000 target + 141 vB fee + 100 sats of dust change.
     const value = 50_241n;
@@ -340,6 +346,9 @@ describe('BitcoinAdapter', () => {
     const { adapter, from, to } = await setup();
     const asset = adapter.listAssets()[0]!;
     const quote = await adapter.estimateFee({ from, to, asset, amount: 50_000n });
+    const wrong = { from, to, asset: { ...asset, networkId: 'sepolia' }, amount: 50_000n };
+    await expect(adapter.estimateFee(wrong)).rejects.toThrow();
+    await expect(adapter.buildTransaction(wrong, quote.options.market)).rejects.toThrow();
     expect(Object.keys(quote.options)).toEqual(['low', 'market', 'aggressive']);
     expect(quote.options.market.params.feeRate).toBe(2);
     expect(quote.options.aggressive.maxFee).toBeGreaterThan(quote.options.low.maxFee);

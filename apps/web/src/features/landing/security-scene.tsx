@@ -70,7 +70,7 @@ export function SecurityScene({ enabled }: { enabled: boolean }) {
       data-security-scene
     >
       <div className={styles.sceneFallback}>
-        <img src="/images/chamelo-logo.png" alt="" width="72" height="72" />
+        <img src="/images/chamelo-static.webp" alt="" width="72" height="72" />
       </div>
       {enabled && loaded && !failed && (
         <SceneBoundary onFailure={() => setFailed(true)}>

@@ -292,30 +292,51 @@ func (s *Service) History(ctx context.Context, address, cursor string, limit int
 	}
 
 	afterTxID := decodeCursor(cursor)
+	resume := ""
+	if strings.HasPrefix(afterTxID, "pending:") {
+		resume = strings.TrimPrefix(afterTxID, "pending:")
+		afterTxID = ""
+	}
+	if cursor != "" && !validTxID(afterTxID) && !validTxID(resume) {
+		return nil, "", fmt.Errorf("btc: invalid history cursor")
+	}
 	txs, err := s.esplora.GetAddressTxs(ctx, address, afterTxID)
 	if err != nil {
 		return nil, "", fmt.Errorf("btc: history: %w", err)
 	}
 
 	items := make([]ActivityItem, 0, len(txs))
-	for _, tx := range txs {
+	confirmed := 0
+	for i, tx := range txs {
+		if tx.Status.Confirmed {
+			confirmed++
+		}
+		if resume != "" {
+			if tx.TxID == resume {
+				resume = ""
+			}
+			continue
+		}
 		item := s.activityItemFromTx(tx, address)
 		if item == nil {
 			continue // coinbase or unattributable
 		}
 		items = append(items, *item)
+		if len(items) == limit && i+1 < len(txs) {
+			last := tx.TxID
+			if !tx.Status.Confirmed {
+				last = "pending:" + last
+			}
+			return items, encodeCursor(last), nil
+		}
 	}
-
-	// Apply the page limit.
+	if resume != "" {
+		return nil, "", fmt.Errorf("btc: history changed during pagination")
+	}
+	// Filtered coinbase rows still occupy slots in Esplora's confirmed page.
 	next := ""
-	if len(items) > limit {
-		items = items[:limit]
-	}
-	// If Esplora returned a full page (25 confirmed), there may be more.
-	// Encode the last item's txid as the next-page cursor.
-	if len(txs) >= 25 && len(items) == limit {
-		last := txs[len(txs)-1].TxID
-		next = encodeCursor(last)
+	if confirmed >= 25 {
+		next = encodeCursor(txs[len(txs)-1].TxID)
 	}
 	return items, next, nil
 }
@@ -384,7 +405,7 @@ func (s *Service) activityItemFromTx(tx EsploraTx, address string) *ActivityItem
 		Hash:      tx.TxID,
 		NetworkID: s.NetworkID(),
 		Direction: direction,
-		AssetID:   "btc",
+		AssetID:   s.NetworkID() + ":native",
 		Amount:    strconv.FormatInt(amount, 10),
 		Status:    "pending",
 		Timestamp: s.now().UTC().Format(time.RFC3339),

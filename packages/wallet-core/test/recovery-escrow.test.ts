@@ -87,6 +87,8 @@ describe('policy escrow (ADR 0025)', async () => {
   it('round-trips and binds chain and policy id', () => {
     const payload = utf8ToBytes('{"policy":"…"}');
     const escrow = parsePolicyEscrow(JSON.stringify(encryptPolicyEscrow('bitcoin', 'p-1', payload, key)));
+    expect(() => parsePolicyEscrow(JSON.stringify(escrow), { chain: 'hedera', policyId: 'p-1' })).toThrow(/mismatch/);
+    expect(() => parsePolicyEscrow(JSON.stringify(escrow), { chain: 'bitcoin', policyId: 'p-2' })).toThrow(/mismatch/);
     expect(decryptPolicyEscrow(escrow, key)).toEqual(payload);
     expect(() => decryptPolicyEscrow({ ...escrow, policyId: 'p-2' }, key)).toThrow();
     expect(() => decryptPolicyEscrow({ ...escrow, chain: 'hedera' }, key)).toThrow();

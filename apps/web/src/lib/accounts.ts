@@ -5,30 +5,32 @@ import { getEvmAdapter, registry } from './chains';
 import { useMeta } from './store';
 import { vault } from './vault-client';
 import { createBitcoinDataSource } from './bitcoin-api';
+import { scanBitcoinBranch } from './bitcoin-wallet';
+import { assertBitcoinNetwork } from './bitcoin-readiness';
 import { ApiError } from '@qd/rpc';
 
 /** Legacy receive history identifies accounts even after all value moved to change. */
 async function discoverBitcoinIndexes(): Promise<{ indexes: number[]; complete: boolean }> {
   const indexes = new Set<number>();
-  let complete = true;
   const deadline = Date.now() + 30_000;
-  for (const network of ['mainnet', 'testnet4'] as const) {
+  const expired = () => Date.now() >= deadline;
+  const tasks = (['mainnet', 'testnet4'] as const).map(async network => {
+    try { await assertBitcoinNetwork(network); }
+    catch (error) { return error instanceof ApiError && error.status === 404 && error.code === 'NOT_FOUND'; }
     const source = createBitcoinDataSource(network);
-    try { await source.getFees(); }
-    catch (error) {
-      if (!(error instanceof ApiError && error.status === 404)) complete = false;
-      continue;
-    }
-    for (let index = 0; index < DISCOVERY_SCAN; index++) {
-      for (const addressType of ['p2wpkh', 'p2tr'] as const) {
-        if (Date.now() > deadline) return { indexes: [...indexes], complete: false };
-        try {
-          const { address } = await vault.call('btcAddress', { index, network, addressType });
-          if (await source.isAddressUsed!(address)) indexes.add(index);
-        } catch { complete = false; }
-      }
-    }
-  }
+    // Only the identity endpoint can establish that a network is unconfigured.
+    const branches = await Promise.all((['p2wpkh', 'p2tr'] as const).map(async addressType => {
+      return scanBitcoinBranch(async index => {
+        const { address } = await vault.call('btcAddress', { index, network, addressType });
+        return source.isAddressUsed!(address);
+      }, index => indexes.add(index), expired).catch(() => false);
+    }));
+    return branches.every(Boolean);
+  });
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const complete = await Promise.race([Promise.all(tasks).then(done => done.every(Boolean)),
+    new Promise<false>(resolve => { timer = setTimeout(() => resolve(false), 30_000); }),
+  ]).finally(() => clearTimeout(timer));
   return { indexes: [...indexes], complete };
 }
 
@@ -79,6 +81,13 @@ const DISCOVERY_TIMEOUT_MS = 15_000;
  */
 export async function discoverRestoredAccounts(): Promise<{ accounts: HDAccountMeta[]; complete: boolean }> {
   const bitcoinDiscovery = discoverBitcoinIndexes();
+  const recovered = async (used: number[], complete: boolean) => {
+    const bitcoin = await bitcoinDiscovery;
+    const indexes = [...new Set([0, ...used, ...bitcoin.indexes])].sort((a,b) => a-b);
+    const derived = await vault.call('addresses', { indexes });
+    if (derived[0] !== addresses[0] || derived.length !== indexes.length) throw Error('Wallet changed during recovery');
+    return { accounts: indexes.map((index, i) => makeAccountMeta(index, derived[i]!)), complete: complete && bitcoin.complete };
+  };
   const { networkId, customRpc } = useMeta.getState();
   const ids = [...new Set([networkId, 'sepolia'])].filter((id) => registry.byId(id)?.family === 'evm');
   const addresses = await vault.call('addresses', { indexes: Array.from({ length: DISCOVERY_SCAN }, (_, i) => i) });
@@ -88,8 +97,7 @@ export async function discoverRestoredAccounts(): Promise<{ accounts: HDAccountM
   const reachable = await Promise.all(candidates.map((a) => a.getChainStatus().then(() => true, () => false)));
   const adapters = candidates.filter((_, i) => reachable[i]);
   if (adapters.length === 0) {
-    const bitcoin = await bitcoinDiscovery;
-    return { accounts: [...new Set([0, ...bitcoin.indexes])].sort((a,b) => a-b).map(i => makeAccountMeta(i, addresses[i]!)), complete: false };
+    return recovered([], false);
   }
 
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -100,7 +108,5 @@ export async function discoverRestoredAccounts(): Promise<{ accounts: HDAccountM
     }),
   ]).finally(() => clearTimeout(timer));
 
-  const bitcoin = await bitcoinDiscovery;
-  const indexes = [...new Set([...(used ?? [0]), ...bitcoin.indexes])].sort((a,b) => a-b);
-  return { accounts: indexes.map((i) => makeAccountMeta(i, addresses[i]!)), complete: used !== null && reachable.every(Boolean) && bitcoin.complete };
+  return recovered(used ?? [], used !== null && reachable.every(Boolean));
 }

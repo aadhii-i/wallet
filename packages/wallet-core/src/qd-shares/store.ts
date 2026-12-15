@@ -354,30 +354,37 @@ export class QdShareStore {
   }
 
   /** Re-encrypts everything under a key from the new password, in one write. */
-  rekey(newPassword: string): Promise<void> {
+  rekey(newPassword: string, commit?: (key: string, encrypted: unknown) => Promise<void>): Promise<void> {
     return this.exclusive(async () => {
       const oldKey = this.requireKey();
       const v = await this.load();
-      if (!v) return;
+      if (!v) throw new ShareProvisioningError('STORE_CORRUPT', 'Missing share store');
       const { value: next, key: newKey } = await this.fresh(newPassword);
-      for (const [id, rec] of Object.entries(v.shares)) {
-        const pt = open(oldKey, rec.sealed, aad('share', id, rec.info));
-        next.shares[id] = { info: rec.info, sealed: seal(newKey, pt, aad('share', id, rec.info)) };
-        wipe(pt);
+      try {
+        const rotate = (sealed: Sealed, ad: Uint8Array) => {
+          const plain = open(oldKey, sealed, ad);
+          try { return seal(newKey, plain, ad); }
+          finally { wipe(plain); }
+        };
+        for (const [id, rec] of Object.entries(v.shares)) {
+          next.shares[id] = { info: rec.info, sealed: rotate(rec.sealed, aad('share', id, rec.info)) };
+        }
+        for (const [id, rec] of Object.entries(v.recipientKeys)) {
+          next.recipientKeys[id] = { info: rec.info, sealed: rotate(rec.sealed, aad('rk', id, rec.info)) };
+        }
+        for (const [id, rec] of Object.entries(v.dkgStates ?? {})) {
+          next.dkgStates ??= {};
+          next.dkgStates[id] = { walletId: rec.walletId, sealed: rotate(rec.sealed, aad('dkg', id, { walletId: rec.walletId })) };
+        }
+        if (this.requireKey() !== oldKey) throw new ShareProvisioningError('STORE_LOCKED', 'Session changed');
+        if (commit) await commit(KEY, next);
+        else await this.kv.set(KEY, next);
+        if (this.key !== oldKey) { wipe(newKey); return; }
+        this.setKey(newKey);
+      } catch (error) {
+        wipe(newKey);
+        throw error;
       }
-      for (const [id, rec] of Object.entries(v.recipientKeys)) {
-        const pt = open(oldKey, rec.sealed, aad('rk', id, rec.info));
-        next.recipientKeys[id] = { info: rec.info, sealed: seal(newKey, pt, aad('rk', id, rec.info)) };
-        wipe(pt);
-      }
-      for (const [id, rec] of Object.entries(v.dkgStates ?? {})) {
-        const pt = open(oldKey, rec.sealed, aad('dkg', id, { walletId: rec.walletId }));
-        next.dkgStates ??= {};
-        next.dkgStates[id] = { walletId: rec.walletId, sealed: seal(newKey, pt, aad('dkg', id, { walletId: rec.walletId })) };
-        wipe(pt);
-      }
-      await this.kv.set(KEY, next);
-      this.setKey(newKey);
     });
   }
 }

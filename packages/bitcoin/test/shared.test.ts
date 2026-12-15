@@ -1,13 +1,10 @@
-import { spawn } from 'node:child_process';
-import { mkdtemp, readFile, realpath, rm } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
-import { basename, join, resolve, sep } from 'node:path';
+import { readFile } from 'node:fs/promises';
 import { bech32 } from '@scure/base';
+import { sharedDkg, withSharedRegtest, regAddress } from './shared-fixture';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { Transaction, TEST_NETWORK } from '@scure/btc-signer';
 import { HDKeyring, bytesToHex, fromHex, type BitcoinSharedContext } from '@qd/wallet-core';
 import {
-  dealerKeyGen,
   QdParty,
   encodePublicKey,
   encodeRound1,
@@ -28,6 +25,7 @@ import {
   finalizeSharedBitcoin,
   makeSharedBitcoinProposal,
   sharedBitcoinMessage,
+  reviewSharedBitcoin,
   sharedBitcoinOutput,
   signBitcoinEnrollment,
   signSharedBitcoin,
@@ -51,8 +49,13 @@ let shares: KeyShare[], policy: BitcoinSharedPolicy, coin: SharedBitcoinCoin;
 
 beforeAll(async () => {
   for (let i = 0; i < 3; i++) keys.push(await HDKeyring.fromMnemonic(phrase, `test-participant-${i}`));
-  shares = dealerKeyGen(2, 3).shares;
+  // The same Adhil DKG used by the application, with three parties in one test process.
+  shares = await sharedDkg(context);
   const pk = bitcoinWireText(encodePublicKey(new QdParty(shares[0]!).publicKey(7)));
+  for (const share of shares) {
+    expect(bitcoinWireText(encodePublicKey(new QdParty(share).publicKey(7)))).toBe(pk);
+    expect(bitcoinWireText(encodePublicKey(new QdParty(share).publicKey(8)))).not.toBe(pk);
+  }
   policy = createBitcoinPolicy(
     keys.map((key, i) => {
       const entry = {
@@ -132,6 +135,22 @@ function partial(p: SharedBitcoinProposal, approval: BitcoinApproval, index: num
 }
 
 describe('Bitcoin-enforced quorum plus Threshold Raccoon approval', () => {
+  it('rejects substitutions before native key access, including identical script under the wrong HRP', () => {
+    const {p,approval}=approved();
+    const key=vi.fn(()=>{throw Error('unexpected key access');});
+    const mainnet=bech32.encode('bc',bech32.decode(p.recipient as `tb1${string}`).words);
+    for (const edit of [{recipient:mainnet},{amount:'40001'},{maxFee:'1'},{changeIndex:1},
+      {inputPaths:[{branch:0 as const,index:1}]},{genesis:'00'.repeat(32)},{active:[2,3]},
+      {sid:'11'.repeat(32)},{version:1 as const},{psbt:p.psbt.slice(0,-8)}]) {
+      expect(()=>signSharedBitcoin(policy,{...p,...edit},approval,1,key)).toThrow();
+    }
+    expect(key).not.toHaveBeenCalled();
+    expect(()=>reviewSharedBitcoin(policy,{...p,recipient:mainnet})).toThrow();
+    expect(()=>makeSharedBitcoinProposal(policy,[coin],sharedBitcoinOutput(policy,0,0).address,40000n,2,0,[1,2]))
+      .toThrow(/distinct fresh/);
+    const review=reviewSharedBitcoin(policy,p);
+    expect(review.inputs[0]!.amount).toBe(BigInt(p.amount)+review.change!.amount+BigInt(p.maxFee));
+  });
   it('never uses locale-dependent ordering for native keys', () => {
     const expected = sharedBitcoinOutput(policy, 0, 0).address;
     const locale = vi.spyOn(String.prototype, 'localeCompare').mockImplementation(() => {
@@ -198,65 +217,13 @@ describe('Bitcoin-enforced quorum plus Threshold Raccoon approval', () => {
   });
   it.skipIf(!process.env.BITCOIND_BIN)(
     'Bitcoin Core accepts the native quorum and spending restored shared change',
-    async () => {
-      const directory = await mkdtemp(join(tmpdir(), 'qd-bitcoin-regtest-'));
-      const port = 25000 + Math.floor(Math.random() * 15000);
-      const proc = spawn(
-        process.env.BITCOIND_BIN!,
-        [
-          '-regtest',
-          '-server=1',
-          '-listen=0',
-          '-dnsseed=0',
-          '-discover=0',
-          '-connect=0',
-          '-printtoconsole=0',
-          `-datadir=${directory}`,
-          `-rpcport=${port}`,
-        ],
-        { stdio: 'ignore', windowsHide: true },
-      );
-      let startupError: Error | undefined;
-      proc.on('error', (error) => {
-        startupError = error;
-      });
-      const rpc = async <T = unknown>(method: string, params: unknown[] = []): Promise<T> => {
-        const cookie = (await readFile(join(directory, 'regtest', '.cookie'), 'utf8')).trim();
-        const response = await fetch(`http://127.0.0.1:${port}`, {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            Authorization: `Basic ${Buffer.from(cookie).toString('base64')}`,
-          },
-          body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }),
-        });
-        const data = (await response.json()) as { result: T; error?: { message: string } };
-        if (data.error) throw new Error(data.error.message);
-        return data.result;
-      };
-
-      try {
-        for (let attempt = 0; ; attempt++) {
-          if (startupError) throw startupError;
-          try {
-            expect((await rpc<{ chain: string }>('getblockchaininfo')).chain).toBe('regtest');
-            break;
-          } catch (error) {
-            if (attempt >= 100) throw error;
-            await new Promise((r) => setTimeout(r, 100));
-          }
-        }
-
+    () => withSharedRegtest(async rpc => {
         const originalCoin = coin;
         try {
-          const regAddress = (address: string) => {
-            const decoded = bech32.decode(address as `tb1${string}`);
-            return bech32.encode('bcrt', decoded.words);
-          };
-          const blocks = await rpc<string[]>('generatetoaddress', [
-            101,
-            regAddress(sharedBitcoinOutput(policy, 0, 0).address),
-          ]);
+          const receive = sharedBitcoinOutput(policy, 0, 7);
+          const blocks = await rpc<string[]>('generatetoaddress', [1,regAddress(receive.address)]);
+          const miner = regAddress(keys[2]!.btcAddress(75,'p2wpkh','testnet4'));
+          await rpc('generatetoaddress',[100,miner]);
           const block = await rpc<{ tx: { txid: string }[] }>('getblock', [blocks[0], 2]);
           const raw = await rpc<string>('getrawtransaction', [block.tx[0]!.txid, false, blocks[0]]);
           const previous = Transaction.fromRaw(fromHex(raw), { allowUnknownInputs: true, allowUnknownOutputs: true });
@@ -264,11 +231,11 @@ describe('Bitcoin-enforced quorum plus Threshold Raccoon approval', () => {
             txid: previous.id,
             vout: 0,
             value: previous.getOutput(0).amount!,
-            scriptPubKey: bytesToHex(sharedBitcoinOutput(policy, 0, 0).script),
+            scriptPubKey: bytesToHex(receive.script),
             confirmations: 101,
             coinbase: true,
             branch: 0,
-            addressIndex: 0,
+            addressIndex: 7,
             previousTx: raw,
           };
           for (let index = 0; index < 2; index++) {
@@ -304,7 +271,10 @@ describe('Bitcoin-enforced quorum plus Threshold Raccoon approval', () => {
             const accepted = await rpc<{ allowed: boolean }[]>('testmempoolaccept', [[signed!.raw]]);
             expect(accepted[0], JSON.stringify(accepted)).toMatchObject({ allowed: true });
             expect(await rpc('sendrawtransaction', [signed!.raw])).toBe(signed!.txid);
-            await rpc('generatetoaddress', [1, regAddress(sharedBitcoinOutput(policy, 0, 0).address)]);
+            await rpc('generatetoaddress', [1, miner]);
+            expect((await rpc<{confirmations:number}>('gettxout',[signed!.txid,1])).confirmations).toBe(1);
+            expect((await rpc<{allowed:boolean}[]>('testmempoolaccept',[[signed!.raw]]))[0]?.allowed).toBe(false);
+            console.log('Mined DKG payment', index, signed!.txid, signed!.vsize, 'vB');
             const change = Transaction.fromRaw(fromHex(signed!.raw)).getOutput(1);
             expect(bytesToHex(change.script!)).toBe(bytesToHex(sharedBitcoinOutput(policy, 1, index).script));
             coin = {
@@ -345,23 +315,14 @@ describe('Bitcoin-enforced quorum plus Threshold Raccoon approval', () => {
           expect(bytesToHex(Transaction.fromRaw(fromHex(migrated!.raw)).getOutput(0).script!)).toBe(
             bytesToHex(sharedBitcoinOutput(target, 0, 0).script),
           );
+          expect(await rpc('sendrawtransaction',[migrated!.raw])).toBe(migrated!.txid);
+          await rpc('generatetoaddress',[1,miner]);
+          expect((await rpc<{confirmations:number}>('gettxout',[migrated!.txid,0])).confirmations).toBe(1);
+          console.log('Mined migration',migrated!.txid,migrated!.vsize,'vB');
         } finally {
           coin = originalCoin;
         }
-      } finally {
-        try {
-          await rpc('stop');
-        } catch {}
-        if (proc.exitCode === null)
-          await Promise.race([new Promise((r) => proc.once('exit', r)), new Promise((r) => setTimeout(r, 3000))]);
-        if (proc.exitCode === null) proc.kill();
-        const resolved = await realpath(directory),
-          temporary = await realpath(tmpdir());
-        if (!resolved.startsWith(resolve(temporary) + sep) || !basename(resolved).startsWith('qd-bitcoin-regtest-'))
-          throw new Error('Unsafe temporary cleanup path');
-        await rm(resolved, { recursive: true, force: true });
-      }
-    },
+    }),
     120000,
   );
 });

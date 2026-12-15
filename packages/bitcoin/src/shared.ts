@@ -14,7 +14,7 @@ import {
   decodeRound2,
   decodeRound3,
 } from '@qd/qd-crypto';
-import { scriptPubKeyHex } from './address';
+import { isValidBitcoinDestination, scriptPubKeyHex } from './address';
 import { MAX_BITCOIN_SATS, validateUtxos, verifyPreviousOutput, outpoint } from './validation';
 import type { BtcUtxo } from './types';
 
@@ -79,6 +79,12 @@ const hexHash = (value: unknown): string => bytesToHex(jsonHash(value));
 const boundedIndex = (n: number) => {
   if (!Number.isSafeInteger(n) || n < 0 || n >= 10000) throw new Error('Invalid Bitcoin address index');
 };
+
+export function bitcoinEnrollmentConsent(c: BitcoinSharedContext, participantId: string, derivationIndex: number) {
+  const hash = hexHash(['Chamelo-BitcoinEnrollmentConsent/v1', c.network, c.walletId, c.accountId,
+    c.keygenId, c.membershipVersion, participantId, derivationIndex]);
+  return { kind: 'bitcoin-shared' as const, policyId: hash, message: hash };
+}
 
 export function enrollmentMessage(e: Omit<BitcoinEnrollment, 'proof'> | BitcoinEnrollment): Uint8Array {
   return jsonHash([
@@ -303,7 +309,7 @@ export function makeSharedBitcoinProposal(
     changeIndex: change ? changeIndex : null,
     inputPaths: selected.map((c) => ({ branch: c.branch, index: c.addressIndex })),
   };
-  validateSharedBitcoinProposal(policy, proposal, now);
+  reviewSharedBitcoin(policy, proposal, now);
   return proposal;
 }
 
@@ -386,6 +392,7 @@ export function validateSharedBitcoinProposal(
   }
   const recipient = tx.getOutput(0);
   if (
+    !isValidBitcoinDestination(p.recipient, policy.context.network) ||
     recipient.amount !== BigInt(p.amount) ||
     !recipient.script ||
     bytesToHex(recipient.script) !== scriptPubKeyHex(p.recipient)
@@ -530,6 +537,7 @@ export function combineBitcoinApproval(
   const msg = sharedBitcoinMessage(policy, p, now);
   const ordered = (round: BitcoinRound[]) =>
     p.active.map((index) => {
+      if (round.length !== p.active.length) throw new Error('Unexpected Bitcoin round participants');
       const found = round.filter((r) => r.from === index);
       if (found.length !== 1) throw new Error('Incomplete or duplicate Raccoon messages');
       return base64.decode(found[0]!.payload);
@@ -586,6 +594,28 @@ export function verifyBitcoinApproval(
     throw new Error('Valid Threshold Raccoon approval is required');
 }
 
+/** Apply new issuance rules without invalidating historical signed evidence. */
+export function reviewSharedBitcoin(policy: BitcoinSharedPolicy, p: SharedBitcoinProposal, now = Date.now()) {
+  if (p.version !== 2) throw Error('Legacy Bitcoin approvals are for recovery only');
+  const tx = validateSharedBitcoinProposal(policy, p, now);
+  const inputs = p.inputPaths.map(({ branch, index }, i) => {
+    const input = tx.getInput(i);
+    return { branch, index, outpoint: bytesToHex(input.txid!) + ':' + input.index,
+      amount: input.witnessUtxo!.amount, script: bytesToHex(input.witnessUtxo!.script) };
+  });
+  const scripts = new Set(inputs.map(i => i.script));
+  for (let i = 0; i < tx.outputsLength; i++) {
+    const script = bytesToHex(tx.getOutput(i).script!);
+    if (scripts.has(script)) throw Error('Use distinct fresh recipient and change addresses');
+    scripts.add(script);
+  }
+  const change = p.changeIndex === null ? null : {
+    address: sharedBitcoinOutput(policy, 1, p.changeIndex).address,
+    amount: tx.getOutput(1).amount!, index: p.changeIndex,
+  };
+  return { inputs, change };
+}
+
 /** Native key access is scoped by the caller's worker; every input is signed separately. */
 export function signSharedBitcoin(
   policy: BitcoinSharedPolicy,
@@ -595,6 +625,7 @@ export function signSharedBitcoin(
   withKey: <T>(branch: 0 | 1, index: number, fn: (key: Uint8Array) => T) => T,
   now = Date.now(),
 ): string {
+  reviewSharedBitcoin(policy, p, now);
   verifyBitcoinApproval(policy, p, approval, now);
   const tx = validateSharedBitcoinProposal(policy, p, now),
     member = policy.members.find((m) => m.partyIndex === partyIndex);
@@ -619,6 +650,7 @@ export function finalizeSharedBitcoin(
   partials: string[],
   now = Date.now(),
 ) {
+  reviewSharedBitcoin(policy, p, now);
   verifyBitcoinApproval(policy, p, approval, now);
   const expected = validateSharedBitcoinProposal(policy, p, now);
   if (partials.length < policy.nativeThreshold || partials.length > policy.members.length)

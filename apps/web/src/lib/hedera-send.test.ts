@@ -65,6 +65,8 @@ describe('assessHbarSendAmount', () => {
   it('accepts the exact boundary and rejects one tinybar more', () => {
     const maxAmount = HBAR - HBAR_TRANSFER_FEE_BUFFER_TINYBARS;
     expect(canSpendHbar(maxAmount, HBAR)).toBe(true);
+    expect(canSpendHbar(-1n, HBAR)).toBe(false);
+    expect(canSpendHbar(0n, HBAR)).toBe(false);
     expect(canSpendHbar(maxAmount + 1n, HBAR)).toBe(false);
   });
 

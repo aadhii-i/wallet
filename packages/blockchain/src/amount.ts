@@ -13,7 +13,9 @@ export class AmountParseError extends Error {
 
 /** "1.5" with 18 decimals → 1500000000000000000n. Rejects excess precision. */
 export function parseUnits(input: string, decimals: number): bigint {
-  const s = input.trim().replace(/,/g, '');
+  const raw = input.trim();
+  if (raw.includes(',') && !/^\d{1,3}(,\d{3})+(\.\d*)?$/.test(raw)) throw new AmountParseError('FORMAT');
+  const s = raw.replace(/,/g, '');
   if (s === '' || s === '.') throw new AmountParseError('EMPTY');
   if (s.startsWith('-')) throw new AmountParseError('NEGATIVE');
   const m = DECIMAL_RE.exec(s);

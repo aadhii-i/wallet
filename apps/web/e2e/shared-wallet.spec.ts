@@ -14,7 +14,7 @@ const WALLET_NAME = 'Family vault';
 /** Same steps as e2e/wallet.spec.ts: create a fresh local wallet and open it. */
 async function createLocalWallet(page: Page) {
   await page.goto('/');
-  await expect(page.getByRole('heading', { name: 'A multi-chain wallet. Built to adapt.' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Your keys. Your call.' })).toBeVisible();
   await page.getByRole('link', { name: 'Create a new wallet' }).click();
 
   await page.getByLabel(/must keep my recovery phrase/).check();
@@ -298,10 +298,22 @@ test('five participants reach a 3-of-5 approval threshold, then provision a 3-of
   await blank.goto('/index.txt');
   await blank.evaluate(
     () => new Promise<void>((resolve, reject) => {
-      const req = indexedDB.deleteDatabase('qd-shares');
-      req.onsuccess = () => resolve();
-      req.onerror = () => reject(new Error('delete failed'));
-      req.onblocked = () => reject(new Error('delete blocked'));
+      // In this fresh test profile the atomic password migration keeps the
+      // encrypted share record beside the vault. Preserve the vault and used SIDs.
+      const req = indexedDB.open('qd-vault', 1);
+      req.onerror = () => reject(new Error('test vault unavailable'));
+      req.onsuccess = () => {
+        const db = req.result;
+        const tx = db.transaction('kv', 'readwrite');
+        const records = tx.objectStore('kv');
+        const exists = records.count('qdShareStore');
+        exists.onsuccess = () => {
+          if (exists.result !== 1) tx.abort();
+          else records.delete('qdShareStore');
+        };
+        tx.oncomplete = () => { db.close(); resolve(); };
+        tx.onabort = () => { db.close(); reject(new Error('test share removal failed')); };
+      };
     }),
   );
   await blank.goto('/');

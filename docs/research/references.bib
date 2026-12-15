@@ -1,0 +1,154 @@
+% Initial verified bibliography. Verification scope and gaps are maintained in
+% bibliography-verification.md; citation identity is not proof applicability.
+
+@misc{thresholdRaccoon2024,
+  author       = {Rafael del Pino and Shuichi Katsumata and Mary Maller and Fabrice Mouhartem and Thomas Prest and Markku-Juhani Saarinen},
+  title        = {{Threshold Raccoon}: Practical Threshold Signatures from Standard Lattice Assumptions},
+  howpublished = {Cryptology {ePrint} Archive, Paper 2024/184},
+  year         = {2024},
+  url          = {https://eprint.iacr.org/2024/184},
+  note         = {The ePrint record identifies a major revision of the EUROCRYPT 2024 publication}
+}
+
+@article{shor1997,
+  author  = {Peter W. Shor},
+  title   = {Polynomial-Time Algorithms for Prime Factorization and Discrete Logarithms on a Quantum Computer},
+  journal = {SIAM Journal on Computing},
+  year    = {1997},
+  volume  = {26},
+  number  = {5},
+  pages   = {1484--1509},
+  doi     = {10.1137/S0097539795293172},
+  url     = {https://doi.org/10.1137/S0097539795293172}
+}
+
+@misc{soloReadiness,
+  author       = {{Hiero Ledger}},
+  title        = {Solo: System Readiness},
+  howpublished = {Official project documentation},
+  url          = {https://solo.hiero.org/docs/simple-solo-setup/system-readiness/},
+  note         = {Accessed 10 December 2026; continuously maintained documentation}
+}
+
+@misc{solo0100Source,
+  author       = {{Hiero Ledger}},
+  title        = {Solo Component Version Definitions},
+  howpublished = {Versioned source code, release v0.100.0},
+  year         = {2026},
+  url          = {https://github.com/hiero-ledger/solo/blob/v0.100.0/version.ts},
+  note         = {Source-content hashes and associated configuration files retained in the Phase 2B environment evidence}
+}
+
+@misc{hiero0794Contracts,
+  author       = {{Hiero Ledger}},
+  title        = {Hiero Consensus Node: Contracts Configuration},
+  howpublished = {Source code, release v0.79.4},
+  year         = {2026},
+  url          = {https://github.com/hiero-ledger/hiero-consensus-node/blob/6ea33e8c7640eddb9530f2d9bf4708caa39b817c/hedera-node/hedera-config/src/main/java/com/hedera/node/config/data/ContractsConfig.java},
+  note         = {Pinned revision 6ea33e8c7640eddb9530f2d9bf4708caa39b817c; defaults are distinct from effective running-network configuration}
+}
+
+@misc{relay082Source,
+  author       = {{Hiero Ledger}},
+  title        = {Hiero JSON-RPC Relay: Global Configuration},
+  howpublished = {Versioned source code, release v0.82.0},
+  year         = {2026},
+  url          = {https://github.com/hiero-ledger/hiero-json-rpc-relay/blob/v0.82.0/src/config-service/services/globalConfig.ts},
+  note         = {Source-content hash retained in Phase 2B evidence; SDK submission path is a separate source file}
+}
+
+@misc{soloLocalBuild,
+  author       = {{Hiero Ledger}},
+  title        = {Solo: Deploying a Local Consensus Node Build},
+  howpublished = {Official project documentation},
+  url          = {https://solo.hiero.org/docs/using-solo/local-builds/},
+  note         = {Accessed 10 December 2026; local-build support does not establish availability of a particular published binary}
+}
+
+@misc{wslConfiguration,
+  author       = {{Microsoft}},
+  title        = {Advanced Settings Configuration in WSL},
+  howpublished = {Microsoft Learn},
+  url          = {https://learn.microsoft.com/en-us/windows/wsl/wsl-config},
+  note         = {Accessed 10 December 2026; global and per-distribution configuration scopes are distinct}
+}
+
+@misc{dockerWslBackend,
+  author       = {{Docker}},
+  title        = {Docker Desktop WSL 2 Backend on Windows},
+  howpublished = {Official product documentation},
+  url          = {https://docs.docker.com/desktop/features/wsl/},
+  note         = {Accessed 10 December 2026; disk relocation and effective backend resources require separate verification}
+}
+
+@misc{ERC20,
+  title = {{ERC-20}: Token Standard},
+  author = {Vogelsteller, Fabian and Buterin, Vitalik},
+  year = {2015},
+  url = {https://eips.ethereum.org/EIPS/eip-20},
+  note = {Methods and Events, accessed 13 December 2026}
+}
+@misc{BIP125,
+  title = {{BIP 125}: Opt-in Full Replace-by-Fee Signaling},
+  author = {Harding, David A. and Todd, Peter},
+  year = {2015},
+  url = {https://bips.dev/125/},
+  note = {Summary and Implementation, accessed 13 December 2026}
+}
+@misc{HederaMirrorV1,
+  title = {Hedera Mirror Node REST API v1},
+  url = {https://mainnet-public.mirrornode.hedera.com/api/v1/docs/},
+  note = {Account token relationships, accessed 13 December 2026}
+}
+
+@misc{HederaAssociate,
+  title = {Associate tokens to an account},
+  url = {https://docs.hedera.com/native/tokens/associate},
+  note = {Hedera SDK documentation, accessed 13 December 2026}
+}
+@misc{HederaTransfer,
+  title = {Transfer tokens},
+  url = {https://docs.hedera.com/native/tokens/transfer},
+  note = {Hedera SDK documentation, accessed 13 December 2026}
+}
+@misc{HederaFees,
+  title = {Hedera network fees},
+  url = {https://docs.hedera.com/networks/fees},
+  note = {Estimates and fee ceilings, accessed 13 December 2026}
+}
+
+@misc{BIP44, title={{BIP 44}: Multi-Account Hierarchy for Deterministic Wallets}, url={https://bips.dev/44/}, note={Account discovery and address gap limit, accessed 13 December 2026}}
+@misc{BIP84, title={{BIP 84}: Derivation scheme for P2WPKH based accounts}, url={https://bips.dev/84/}, note={Accessed 13 December 2026}}
+@misc{BIP86, title={{BIP 86}: Key Derivation for Single Key P2TR Outputs}, url={https://bips.dev/86/}, note={Accessed 13 December 2026}}
+@misc{Core32RBF, title={Bitcoin Core mempool replacements}, url={https://github.com/bitcoin/bitcoin/blob/v32.1/doc/policy/mempool-replacements.md}, note={v32.1, accessed 13 December 2026}}
+@misc{EsploraAPI, title={Esplora API}, url={https://github.com/Blockstream/esplora/blob/master/API.md}, note={Outspend, transaction and address history endpoints, accessed 13 December 2026}}
+@misc{IDB3, title={{Indexed Database API 3.0}}, url={https://www.w3.org/TR/IndexedDB-3/}, note={Accessed 13 December 2026}}
+@misc{WebLocksAPI, title={{Web Locks API}}, url={https://www.w3.org/TR/web-locks/}, note={Accessed 13 December 2026}}
+@misc{PG17Transactions, title={{PostgreSQL 17 Transactions}}, url={https://www.postgresql.org/docs/17/tutorial-transactions.html}, note={Accessed 13 December 2026}}
+@misc{RFC9807, title={{RFC 9807 The OPAQUE Augmented Password-Authenticated Key Exchange Protocol}}, url={https://www.rfc-editor.org/rfc/rfc9807.html}, note={Accessed 13 December 2026}}
+@misc{ActionsPins, title={{GitHub Actions secure use reference}}, url={https://docs.github.com/en/actions/reference/security/secure-use}, note={Accessed 13 December 2026}}
+@misc{DockerBasePins, title={{Docker build best practices}}, url={https://docs.docker.com/build/building/best-practices/}, note={Accessed 13 December 2026}}
+@misc{ERC165, title={{ERC-165 Standard Interface Detection}}, url={https://eips.ethereum.org/EIPS/eip-165}, note={Accessed 13 December 2026}}
+@misc{ERC721, title={{ERC-721 Non-Fungible Token Standard}}, url={https://eips.ethereum.org/EIPS/eip-721}, note={Accessed 13 December 2026}}
+@misc{ERC1155, title={{ERC-1155 Multi Token Standard}}, url={https://eips.ethereum.org/EIPS/eip-1155}, note={Accessed 13 December 2026}}
+@misc{HederaCustomFees, title={{Hedera Custom token fees}}, url={https://docs.hedera.com/native/tokens/custom-fees}, note={Accessed 13 December 2026}}
+@misc{BIP32, title={{BIP 32 Hierarchical Deterministic Wallets}}, url={https://bips.dev/32/}, note={Accessed 13 December 2026}}
+@misc{BIP65, title={{BIP 65 OP CHECKLOCKTIMEVERIFY}}, url={https://bips.dev/65/}, note={Accessed 13 December 2026}}
+@misc{BIP67, title={{BIP 67 Deterministic multisignature key sorting}}, url={https://bips.dev/67/}, note={Accessed 13 December 2026}}
+@misc{BIP112, title={{BIP 112 CHECKSEQUENCEVERIFY}}, url={https://bips.dev/112/}, note={Accessed 13 December 2026}}
+@misc{BIP141, title={{BIP 141 Segregated Witness consensus layer}}, url={https://bips.dev/141/}, note={Accessed 13 December 2026}}
+@misc{BIP143, title={{BIP 143 Transaction Signature Verification for Version 0 Witness Program}}, url={https://bips.dev/143/}, note={Accessed 13 December 2026}}
+@misc{BIP174, title={{BIP 174 Partially Signed Bitcoin Transaction Format}}, url={https://bips.dev/174/}, note={Accessed 13 December 2026}}
+@misc{BIP340, title={{BIP 340 Schnorr Signatures for secp256k1}}, url={https://bips.dev/340/}, note={Accessed 13 December 2026}}
+@misc{BIP341, title={{BIP 341 Taproot SegWit version 1 spending rules}}, url={https://bips.dev/341/}, note={Accessed 13 December 2026}}
+@misc{BIP342, title={{BIP 342 Validation of Taproot Scripts}}, url={https://bips.dev/342/}, note={Accessed 13 December 2026}}
+@misc{BIP360, title={{BIP 360 Pay-to-Merkle-Root (draft)}}, url={https://bips.dev/360/}, note={Accessed 13 December 2026}}
+@misc{BIP119, title={{BIP 119 CHECKTEMPLATEVERIFY (draft)}}, url={https://bips.dev/119/}, note={Accessed 13 December 2026}}
+@misc{Core321Script, title={{Bitcoin Core v32.1 script interpreter}}, url={https://github.com/bitcoin/bitcoin/blob/v32.1/src/script/interpreter.cpp}, note={Accessed 13 December 2026}}
+@misc{Grover1996, title={{A fast quantum mechanical algorithm for database search}}, url={https://arxiv.org/abs/quant-ph/9605043}, note={Accessed 13 December 2026}}
+@misc{RFC9111, title={{HTTP Caching}}, url={https://www.rfc-editor.org/rfc/rfc9111.html}, note={Section 5.2.2.5, accessed 13 December 2026}}
+@misc{NIST38D, title={{Recommendation for Block Cipher Modes of Operation: Galois/Counter Mode (GCM) and GMAC}}, url={https://csrc.nist.gov/pubs/sp/800/38/d/final}, note={Accessed 13 December 2026}}
+@misc{ChameloHPKE9180, title={{Hybrid Public Key Encryption}}, url={https://www.rfc-editor.org/rfc/rfc9180.html}, note={RFC 9180, accessed 13 December 2026}}
+@misc{ChameloHKDF5869, title={{HMAC-based Extract-and-Expand Key Derivation Function}}, url={https://www.rfc-editor.org/rfc/rfc5869.html}, note={RFC 5869, accessed 13 December 2026}}
+@misc{ChameloMLDSA204, title={{Module-Lattice-Based Digital Signature Standard}}, url={https://csrc.nist.gov/pubs/fips/204/final}, note={FIPS 204, accessed 13 December 2026}}
+@misc{ChameloXWing11, title={{X-Wing: general-purpose hybrid post-quantum KEM}}, url={https://datatracker.ietf.org/doc/draft-connolly-cfrg-xwing-kem/11/}, note={Internet-Draft 11, accessed 13 December 2026}}

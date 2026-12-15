@@ -332,7 +332,8 @@ func (h *Handlers) dkgMessages(w http.ResponseWriter, r *http.Request) {
 	for i, m := range ms {
 		out[i] = dkgMessageJSON(m)
 	}
-	httpx.WriteJSON(w, http.StatusOK, map[string]any{"messages": out})
+	principal := auth.FromContext(r.Context())
+	httpx.WriteMessages(w, r, wid.String()+"|"+kid.String()+"|"+chi.URLParam(r, "kind")+"|"+principal.UserID.String()+"|"+principal.DeviceID.String(), out)
 }
 
 func uuidOrNil(id *uuid.UUID) any {

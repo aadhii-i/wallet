@@ -1,5 +1,6 @@
 import { defineConfig, devices } from '@playwright/test';
 
+const apiPort = process.env.QD_E2E_API_PORT ?? '8183';
 process.env.QD_BITCOIN_E2E = '1';
 export default defineConfig({
   testDir: './e2e',
@@ -17,12 +18,12 @@ export default defineConfig({
     {
       command: 'go run ./cmd/wallet-api',
       cwd: '../../services/wallet-api',
-      url: 'http://localhost:8183/healthz',
+      url: `http://localhost:${apiPort}/healthz`,
       reuseExistingServer: false,
       env: {
         APP_ENV: 'development',
         STORE: 'memory',
-        HTTP_ADDR: '127.0.0.1:8183',
+        HTTP_ADDR: `127.0.0.1:${apiPort}`,
         METRICS_ADDR: '127.0.0.1:9193',
         COOKIE_SECURE: 'false',
         ALLOWED_ORIGINS: 'http://localhost:3102',
@@ -35,7 +36,7 @@ export default defineConfig({
       command: 'node scripts/serve-static.mjs',
       url: 'http://localhost:3102',
       reuseExistingServer: false,
-      env: { PORT: '3102', NEXT_PUBLIC_API_URL: 'http://localhost:8183' },
+      env: { PORT: '3102', NEXT_PUBLIC_API_URL: `http://localhost:${apiPort}` },
     },
   ],
 });

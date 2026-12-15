@@ -9,6 +9,9 @@ function memoryKv(): ReturnType<typeof openKv> {
   const data = new Map<string, unknown>();
   let queue: Promise<unknown> = Promise.resolve();
   return {
+    atomicSet: async entries => {
+      for (const [key, value] of structuredClone(entries)) data.set(key, value);
+    },
     clear: async () => {
       data.clear();
     },

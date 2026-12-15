@@ -54,6 +54,14 @@ export interface HederaDataSource {
  * Balance is returned as bigint tinybars; history items are passed through with
  * the backend's HBAR display string intact.
  */
+function exactTinybars(value: number | string) {
+  if (typeof value === 'number' ? !Number.isSafeInteger(value) || value < 0 :
+      typeof value !== 'string' || !/^\d{1,19}$/.test(value)) throw new Error('Invalid tinybar amount');
+  const amount = BigInt(value);
+  if (amount > 9223372036854775807n) throw new Error('Invalid tinybar amount');
+  return amount;
+}
+
 export function createHederaDataSource(accountId: string, chain: 'mainnet' | 'testnet' = 'testnet'): HederaDataSource {
   return {
     chain,
@@ -61,12 +69,18 @@ export function createHederaDataSource(accountId: string, chain: 'mainnet' | 'te
     async getBalance(): Promise<bigint> {
       const api = await getApi();
       const result = await api.hederaBalance(accountId, chain);
-      return BigInt(result.tinybars);
+      if (result.accountId !== accountId) throw new Error('Hedera balance account mismatch');
+      return exactTinybars(result.tinybars);
     },
 
     async getHistory(cursor?: string): Promise<{ items: HederaActivityItem[]; nextCursor?: string }> {
       const api = await getApi();
       const res = await api.hederaHistory(accountId, cursor, chain);
+      for (const item of res.items) {
+        if (item.networkId !== 'hedera-' + chain) throw new Error('Hedera history network mismatch');
+        exactTinybars(item.amountTinybars);
+        exactTinybars(item.feeTinybars);
+      }
       return { items: res.items, ...(res.nextCursor ? { nextCursor: res.nextCursor } : {}) };
     },
   };
@@ -106,18 +120,19 @@ export function createHederaAdapter(
     },
 
     async getBalance(_address: string): Promise<bigint> {
-      if (!accountId) return 0n;
+      if (!accountId) throw unsupported('Awaiting Hedera account confirmation');
       const ds = createHederaDataSource(accountId, network.hedera.chain);
       return ds.getBalance();
     },
 
-    async getTokenBalance(_address: string, _asset: Asset): Promise<bigint> {
-      return 0n;
+    async getTokenBalance(address: string, asset: Asset): Promise<bigint> {
+      if (asset.id !== assets[0]!.id || asset.kind !== 'native') throw unsupported('Unsupported Hedera asset');
+      return this.getBalance(address);
     },
 
     async getAllBalances(_address: string): Promise<Map<string, bigint | null>> {
       const asset = assets[0]!;
-      const bal = accountId ? await createHederaDataSource(accountId, network.hedera.chain).getBalance() : 0n;
+      const bal = accountId ? await createHederaDataSource(accountId, network.hedera.chain).getBalance() : null;
       return new Map([[asset.id, bal]]);
     },
 

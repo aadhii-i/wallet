@@ -1,3 +1,4 @@
+import { inspectPayment, paymentInputs } from '../src/payment';
 import { describe, expect, it } from 'vitest';
 import { spawn } from 'node:child_process';
 import { mkdtemp, readFile, realpath, rm } from 'node:fs/promises';
@@ -101,7 +102,7 @@ describe.skipIf(!process.env.BITCOIND_BIN)('Bitcoin Core consensus and change sp
             changeAddress: keys.btcChangeAddress(0, changeIndex, type, 'testnet4'),
             changeIndex,
             amount,
-            selection: selectCoins([input], amount, 2, type),
+            selection: selectCoins([input], amount, 6, type),
           });
           const signer = new BitcoinSigner(keys);
           const payload = {
@@ -119,12 +120,47 @@ describe.skipIf(!process.env.BITCOIND_BIN)('Bitcoin Core consensus and change sp
           });
           if (result.kind !== 'btc-psbt') throw new Error('unexpected signature');
           const signed = extractSignedTx(result.psbt);
+          // Two independently reviewed fixture spends. No production fee-bump signing path.
+          const first = buildPsbt({
+            network: BITCOIN_NETWORKS.find(n => n.id === 'btc-testnet4')! as BitcoinNetwork,
+            addressType: type, from, to, changeAddress: unsigned.changeAddress, changeIndex,
+            amount, selection: selectCoins([input], amount, 2, type),
+          });
+          const initial = { ...payload, psbt: first.psbt, review: first.review };
+          const signature = signer.sign({ account: { id: 'regtest', hdIndex: 0 }, payload: initial,
+            confirmation: signer.confirmations.issue(initial) });
+          if (signature.kind !== 'btc-psbt') throw Error('Wrong signature');
+          const low = extractSignedTx(signature.psbt);
+          const payment = { txid: low.txid, raw: low.rawHex };
+          expect(paymentInputs(payment)).toEqual([{ txid: input.txid, vout: input.vout }]);
+          expect(await rpc('sendrawtransaction', [low.rawHex])).toBe(low.txid);
+          expect(await rpc('sendrawtransaction', [low.rawHex])).toBe(low.txid);
+          expect(await rpc<string[]>('getrawmempool')).toContain(low.txid);
           const acceptance = await rpc<{ allowed: boolean; 'reject-reason'?: string }[]>('testmempoolaccept', [
             [signed.rawHex],
           ]);
           expect(acceptance[0], JSON.stringify(acceptance)).toMatchObject({ allowed: true });
           expect(await rpc('sendrawtransaction', [signed.rawHex])).toBe(signed.txid);
-          await rpc('generatetoaddress', [1, regtestAddress(to)]);
+          const mempool = await rpc<string[]>('getrawmempool');
+          expect(mempool).not.toContain(low.txid);
+          expect(mempool).toContain(signed.txid);
+          const spends = await rpc<{ spendingtxid: string }[]>('gettxspendingprevout', [paymentInputs(payment)]);
+          expect(spends[0]?.spendingtxid).toBe(signed.txid);
+          let mined: string | undefined;
+          const evidence = {
+            getOutspend: async () => ({ spent: true as const, txid: spends[0]!.spendingtxid, vin: 0 }),
+            getRawTransaction: (id: string) => rpc<string>('getrawtransaction', mined ? [id,false,mined] : [id]),
+            getTransaction: async (id: string) => {
+              if (id === low.txid) return null;
+              const row = await rpc<{txid:string; confirmations?:number}>('getrawtransaction', mined ? [id,true,mined] : [id,true]);
+              return { hash: row.txid, confirmations: row.confirmations ?? 0,
+                status: row.confirmations ? 'confirmed' as const : 'pending' as const };
+            },
+          };
+          expect(await inspectPayment(evidence, payment)).toMatchObject({state:'conflict', spender:signed.txid});
+          [mined] = await rpc<string[]>('generatetoaddress', [1, regtestAddress(to)]);
+          expect(await inspectPayment(evidence, payment)).toMatchObject({state:'replaced', confirmations:1});
+          console.log(type, changeIndex, low.txid, signed.txid, mined);
           const output = await rpc<{ confirmations: number }>('gettxout', [signed.txid, 1]);
           expect(output.confirmations).toBe(1);
           input = {

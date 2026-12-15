@@ -2,7 +2,7 @@
 import { useMemo, useState } from 'react';
 import { motion } from 'motion/react';
 import { ArrowDownLeft, ArrowUpRight, ExternalLink, RefreshCcw, ShieldAlert, XCircle } from 'lucide-react';
-import { assetsForNetwork, formatDisplay, type Network } from '@qd/blockchain';
+import { assetsForNetwork, formatDisplay, formatUnits, type Network } from '@qd/blockchain';
 import type { ActivityItem } from '@qd/shared-types';
 import { useMeta } from '@/lib/store';
 import { ChunkedAddress, CopyButton, shortAddress } from '../ui/identity';
@@ -80,8 +80,8 @@ export function ActivityList({ items, loading, network, emptyHint = true }: { it
         <section key={day} className="mb-2">
           <h3 className="py-2 text-xs font-semibold uppercase tracking-wide text-subtle">{day}</h3>
           <ul>
-            {list.map((item) => (
-              <motion.li key={itemKey(item)} layout initial={{ opacity: 0, x: -8 }} animate={{ opacity: 1, x: 0 }} transition={t.base}>
+            {list.map((item, index) => (
+              <motion.li key={itemKey(item) + '|' + index} layout initial={{ opacity: 0, x: -8 }} animate={{ opacity: 1, x: 0 }} transition={t.base}>
                 <TxRow item={item} network={network} onClick={() => setSelected(item)} />
               </motion.li>
             ))}
@@ -155,7 +155,7 @@ export function TxDetailSheet({ item, network, onClose }: { item: ActivityItem |
           <div className="text-center">
             <div className="tabular text-3xl font-bold">
               {item.direction === 'out' ? '−' : '+'}
-              {formatDisplay(BigInt(item.amount), asset.decimals, 8)} {asset.symbol}
+              {formatUnits(BigInt(item.amount), asset.decimals)} {asset.symbol}
             </div>
             <div className="mt-2 flex justify-center">
               <StatusChip status={item.status} />
@@ -174,7 +174,7 @@ export function TxDetailSheet({ item, network, onClose }: { item: ActivityItem |
               <ChunkedAddress address={item.to} className="" />
             </Row>
             <Row label="Network">{network.name}</Row>
-            {item.fee && <Row label="Network fee">{formatDisplay(BigInt(item.fee), 18, 8)} {network.nativeCurrency.symbol}</Row>}
+            {item.fee && <Row label="Network fee">{formatUnits(BigInt(item.fee), network.nativeCurrency.decimals)} {network.nativeCurrency.symbol}</Row>}
             <Row label="Date">{new Date(item.timestamp).toLocaleString()}</Row>
             <Row label="Transaction ID">
               {isInternal(item.hash) ? (

@@ -1,21 +1,33 @@
 import type { ActivityItem, ApiBtcTransaction } from '@qd/shared-types';
 import type { Page } from '@qd/blockchain';
 
+export function bitcoinHistoryItems(items: ActivityItem[], chain: 'mainnet' | 'testnet4') {
+  const networkId = 'btc-' + chain;
+  return items.map(item => {
+    if (item.networkId !== networkId || !['btc', networkId + ':native'].includes(item.assetId))
+      throw Error('Bitcoin history network or asset mismatch');
+    return {...item, assetId: networkId + ':native'};
+  });
+}
+
 /** Account-level classification excludes internal change from the sent amount. */
 export function classifyBitcoinTransaction(
   tx: ApiBtcTransaction,
   addresses: ReadonlySet<string>,
   template: ActivityItem,
 ): ActivityItem {
+  if (tx.txid.toLowerCase() !== template.hash.toLowerCase() ||
+      !Number.isSafeInteger(tx.confirmations) || tx.confirmations < 0) throw new Error('Invalid Bitcoin history detail');
   const spends = tx.inputs.some((i) => i.address && addresses.has(i.address));
   const received = tx.outputs.filter((o) => o.address && addresses.has(o.address));
+  if (!spends && !received.length) throw new Error('Unrelated Bitcoin history detail');
   const external = tx.outputs.filter((o) => !o.address || !addresses.has(o.address));
   const amount = (spends ? external : received).reduce((n, o) => n + BigInt(o.value), 0n);
   return {
     ...template,
+    status: tx.status === 'confirmed' && !tx.confirmations ? 'pending' : tx.status,
     direction: spends ? (external.length ? 'out' : 'self') : 'in',
     amount: amount.toString(),
-    status: tx.status,
     ...(tx.fee !== undefined ? { fee: tx.fee } : {}),
     from:
       tx.inputs.find((i) => i.address && (spends ? addresses.has(i.address) : !addresses.has(i.address)))?.address ??

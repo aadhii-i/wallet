@@ -1,0 +1,35 @@
+# Bibliography verification and open metadata
+
+**10 December 2026.** The initial [BibTeX file](references.bib) records verified bibliographic identities, not a completed literature review or security certification. No bibliography parser/package was installed. Future paper submission requires the venue's formatting checks and completion of the open version/theorem mapping.
+
+| BibTeX key | Verification source and scope | Sections/revisions and limits |
+| --- | --- | --- |
+| `thresholdRaccoon2024` | Official [ePrint 2024/184](https://eprint.iacr.org/2024/184) title, six authors, year, identifier and supplied BibTeX checked. | Current revised full text is not pinned/qualified here. Do not transfer theorem numbering or security parameters automatically. The preserved [reference register](../security/cryptographic-specification/REFERENCES.md) separately identifies an older author PDF, hash, Figure 3, Section 6, Theorem 7.1 and appendices; its equivalence to the revised paper remains unverified. |
+| `shor1997` | [SIAM publisher](https://epubs.siam.org/doi/10.1137/S0097539795293172) and Crossref DOI metadata: Peter W. Shor, 1997, SIAM Journal on Computing 26(5), 1484–1509. | General theoretical quantum factoring/discrete-log result. No theorem-specific implementation claim, hardware forecast or wallet attack experiment is asserted. |
+| `soloReadiness` | Official readiness page, checked this phase. | Hardware/software requirements section; no claim that every low-memory preset fits the current host. Web documentation is mutable. |
+| `solo0100Source` | Version 0.100.0 definitions and related source inspected in the preceding environment assessment. | Exact tag/source-content hashes are retained in [environment evidence](../security/hedera-raccoon-compatibility/phase-2b/environment-evidence.json); not newly re-fetched or executed here. |
+| `hiero0794Contracts` | Official source at commit `6ea33e8c7640eddb9530f2d9bf4708caa39b817c`, inspected/pinned in Phase 2. | ContractsConfig/V070Module and associated hashes in [runtime pin](../security/hedera-raccoon-compatibility/evidence/runtime-pin.json). Defaults are not effective runtime measurements. |
+| `relay082Source` | Official relay v0.82.0 source inspected in the preceding assessment. | Global config and SDK client paths/hashes retained there. Source capability is not successful ingestion or receipt evidence. |
+| `soloLocalBuild`, `wslConfiguration`, `dockerWslBackend` | Official product/project documentation inspected in the preceding assessment. | Planning references only; no source build, WSL edit or disk migration was performed. |
+
+Publication year is omitted for undated living web pages rather than guessed from access date or site copyright. Organization authors identify official documentation/code publishers, not the individual authors of a research theorem.
+
+The QD-Wallet manuscript's exact supplied version, publication status, complete author metadata, year and DOI must be checked against the original document before adding a submission-ready entry. The earlier project's attribution is preserved in its reference register; missing primary metadata is not filled from inference.
+
+Full primary-source/standard migration for Bitcoin, EVM, Hedera-native and Monero is **pending**. Existing ADRs are implementation evidence and project decisions, not substitutes for protocol standards. The central claims matrix keeps these coverage limits visible. Adhil's DKG remains the selected implementation; no alternative-provider literature programme was resumed.
+
+13 December 2026. ERC20 and BIP125 checked against the published standards for transfer semantics and replacement signaling. HederaMirrorV1 account token relationships checked against the Testnet endpoint. Mutable API and policy references are scoped to the observations in [individual assets](../changes/2026-12-13-individual-assets.md).
+
+13 December 2026. HederaAssociate, HederaTransfer and HederaFees checked against official documentation. HederaMirrorV1 additionally checked against Testnet OpenAPI fee estimation and transaction operations. [December log](monthly/2026-12/README.md) records the exact SDK version, source links, public reads, unsigned estimates and limitations.
+
+13 December 2026. Checked BIP44, BIP84, BIP86, BIP125, Core32RBF and EsploraAPI against published texts. The [December log](monthly/2026-12/README.md) separates wallet-specific paths, node replacement policy, local Core execution and the provider trust boundary.
+
+13 December 2026. Checked [IDB3](https://www.w3.org/TR/IndexedDB-3/), [WebLocksAPI](https://www.w3.org/TR/web-locks/), [PG17Transactions](https://www.postgresql.org/docs/17/tutorial-transactions.html), [RFC9807](https://www.rfc-editor.org/rfc/rfc9807.html), [ActionsPins](https://docs.github.com/en/actions/reference/security/secure-use), [DockerBasePins](https://docs.docker.com/build/building/best-practices/) for transaction boundaries, cooperative lock scope, OPAQUE identity context and dependency pinning. These sources do not establish end-to-end recovery or validate deployed binaries.
+
+13 December 2026. Verified [ERC165](https://eips.ethereum.org/EIPS/eip-165), [ERC721](https://eips.ethereum.org/EIPS/eip-721), [ERC1155](https://eips.ethereum.org/EIPS/eip-1155), [HederaCustomFees](https://docs.hedera.com/native/tokens/custom-fees) and [Hedera token transfers](https://docs.hedera.com/native/tokens/transfer). Interface declarations and event logs alone cannot establish that a collection behaves honestly. Testnet Mirror JSON observations concern the sample only.
+
+13 December 2026. Checked [BIP32](https://bips.dev/32/), [BIP65](https://bips.dev/65/), [BIP67](https://bips.dev/67/), [BIP112](https://bips.dev/112/), [BIP141](https://bips.dev/141/), [BIP143](https://bips.dev/143/), [BIP174](https://bips.dev/174/), [BIP340](https://bips.dev/340/), [BIP341](https://bips.dev/341/), [BIP342](https://bips.dev/342/), [BIP360](https://bips.dev/360/), [BIP119](https://bips.dev/119/), [Core321Script](https://github.com/bitcoin/bitcoin/blob/v32.1/src/script/interpreter.cpp), [Grover1996](https://arxiv.org/abs/quant-ph/9605043). BIP67 informs key ordering only. BIP119 and BIP360 were drafts in the inspected records. The search complexity argument is generic, not a measured quantum attack.
+
+13 December 2026. [BIP32](https://bips.dev/32/) covers non-hardened child compromise. [RFC9111](https://www.rfc-editor.org/rfc/rfc9111.html#section-5.2.2.5) covers compliant cache behavior. [NIST38D](https://csrc.nist.gov/pubs/sp/800/38/d/final) specifies GCM. None certifies the wallet implementation.
+
+13 December 2026. Checked [RFC 9180](https://www.rfc-editor.org/rfc/rfc9180.html) base mode, [RFC 5869](https://www.rfc-editor.org/rfc/rfc5869.html) HKDF, [FIPS 204](https://csrc.nist.gov/pubs/fips/204/final) ML-DSA and [X-Wing draft 11](https://datatracker.ietf.org/doc/draft-connolly-cfrg-xwing-kem/11/). The draft describes the hybrid mechanism. Interoperability evidence is limited to the installed versions. These sources do not prove security of the combined Chamelo protocol.

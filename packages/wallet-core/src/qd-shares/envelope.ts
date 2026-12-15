@@ -94,7 +94,7 @@ export function envelopeHash(e: ShareEnvelope): Uint8Array {
 }
 
 let suite: CipherSuite | undefined;
-function hpke(): CipherSuite {
+export function hpke(): CipherSuite {
   suite ??= new CipherSuite({ kem: new XWing(), kdf: new HkdfSha256(), aead: new Aes256Gcm() });
   return suite;
 }

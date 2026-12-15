@@ -1,5 +1,6 @@
 'use client';
 import { useEffect, useMemo } from 'react';
+import { mergeActivity } from './activity-merge';
 import { useQuery } from '@tanstack/react-query';
 import { toUsdCents, type Asset, type BlockchainAdapter, type Network } from '@qd/blockchain';
 import type { BitcoinAdapter } from '@qd/bitcoin';
@@ -61,11 +62,36 @@ export function useNetwork() {  const networkId = useMeta((s) => s.networkId);
  * Read-only adapter for the selected network. Bitcoin instances are keyed by
  * address type because fee size estimates differ per spending scheme.
  */
+function useImportedTokens(network: Network, custom?: string) {
+  const contracts = useMeta(state => state.importedTokens?.[network.id]);
+  const address = useSelectedAccount()?.address;
+  return useQuery({
+    queryKey: ['erc20', network.id, custom, contracts, address],
+    enabled: network.family === 'evm' && !!contracts?.length && !!address,
+    staleTime: 300_000,
+    queryFn: async () => {
+      const adapter = getEvmAdapter(network.id, custom);
+      const known = new Set(adapter.listAssets().map(a => a.contract?.toLowerCase()));
+      const tokens: Asset[] = [];
+      for (const contract of new Set(contracts?.slice(0, 20))) {
+        if (typeof contract !== 'string' || known.has(contract.toLowerCase())) continue;
+        const result = await adapter.inspectToken(contract, address as `0x${string}`).catch(() => null);
+        if (result) {
+          tokens.push(result.asset);
+          known.add(contract.toLowerCase());
+        }
+      }
+      return tokens;
+    },
+  }).data;
+}
+
 export function useAdapter(): BlockchainAdapter {
   const network = useNetwork();
   const account = useSelectedAccount();
   const custom = useMeta((s) => s.customRpc[network.id]);
   const btcAddressType = useMeta((s) => s.btcAddressType);
+  const tokens = useImportedTokens(network, custom);
   const { accountId: hederaAccountId } = useHederaPersonalAccount(
     network.family === 'hedera' ? network.hedera.chain : undefined, account?.index,
   );
@@ -73,9 +99,9 @@ export function useAdapter(): BlockchainAdapter {
     () => {
       if (network.family === 'bitcoin') return getBitcoinAdapter(network.id, btcAddressType, account?.index);
       if (network.family === 'hedera') return getHederaAdapter(network.id, hederaAccountId);
-      return getEvmAdapter(network.id, custom);
+      return getEvmAdapter(network.id, custom, tokens);
     },
-    [network, custom, btcAddressType, hederaAccountId, account?.index],
+    [network, custom, btcAddressType, hederaAccountId, account?.index, tokens],
   );
 }
 
@@ -87,10 +113,11 @@ export function useAdapter(): BlockchainAdapter {
 export function useEvmAdapter(): EvmAdapter {
   const network = useNetwork();
   const custom = useMeta((s) => s.customRpc[network.id]);
+  const tokens = useImportedTokens(network, custom);
   return useMemo(() => {
     if (network.family !== 'evm') throw new Error(`Not an EVM network: ${network.id}`);
-    return getEvmAdapter(network.id, custom);
-  }, [network, custom]);
+    return getEvmAdapter(network.id, custom, tokens);
+  }, [network, custom, tokens]);
 }
 
 /** The Bitcoin adapter for the selected network and address type. */
@@ -163,7 +190,7 @@ export function useHoldings(address: string | undefined) {
   const adapter = useAdapter();
   const custom = useMeta((s) => s.customRpc[adapter.network.id]);
   return useQuery({
-    queryKey: ['holdings', adapter.network.id, custom ?? 'proxy', address],
+    queryKey: ['holdings', adapter.network.id, custom ?? 'proxy', address, adapter.listAssets()],
     enabled: !!address,
     refetchInterval: 15_000,
     queryFn: async (): Promise<Holding[]> => {
@@ -246,19 +273,7 @@ export function useActivity(account: AccountMeta | undefined) {
     queryFn: async () => {
       const api = await getApi();
       if (network.family === 'hedera') {
-        return (await api.hederaHistory(scope!, undefined, network.hedera.chain)).items.map((i) => ({
-          hash: i.transactionId,
-          networkId: i.networkId,
-          direction: i.direction,
-          from: i.from,
-          to: i.to,
-          assetId: `${network.id}:native`,
-          amount: String(i.amountTinybars),
-          fee: String(i.feeTinybars),
-          status: i.status,
-          timestamp: i.timestamp,
-          flags: [] as 'suspected_poisoning'[],
-        }));
+        return (await getHederaAdapter(network.id, scope!).getTransactionHistory(scope!)).items;
       }
       if (network.family === 'bitcoin') return (await getBitcoinAdapter(network.id, useMeta.getState().btcAddressType, account!.index).getTransactionHistory(address!)).items;
       return (await api.activity(account!.apiId!, network.id)).items;
@@ -267,16 +282,14 @@ export function useActivity(account: AccountMeta | undefined) {
 
   const items = useMemo(() => {
     if (!account || !address) return [];
-    // For Hedera the "address" is the Account ID; local tx tracking for Hedera
-    // is deferred to Phase 2B (transfers not yet implemented).
-    if (hedera) return [...(remote.data ?? [])].sort((a, b) => Date.parse(b.timestamp) - Date.parse(a.timestamp));
-    const me = address.toLowerCase();
+    if (hedera) return mergeActivity(network.id, [], remote.data ?? []);
+    const mine = (value: string) => bitcoin ? value === address : value.toLowerCase() === address.toLowerCase();
     const local: ActivityItem[] = localTxs
-      .filter((t) => t.networkId === network.id && (t.from.toLowerCase() === me || t.to.toLowerCase() === me))
+      .filter((t) => t.networkId === network.id && (mine(t.from) || mine(t.to)))
       .map((t) => ({
         hash: t.hash,
         networkId: t.networkId,
-        direction: t.from.toLowerCase() === me ? (t.to.toLowerCase() === me ? 'self' : 'out') : 'in',
+        direction: mine(t.from) ? (mine(t.to) ? 'self' : 'out') : 'in',
         from: t.from,
         to: t.to,
         assetId: t.assetId,
@@ -286,14 +299,8 @@ export function useActivity(account: AccountMeta | undefined) {
         timestamp: new Date(t.createdAt).toISOString(),
         flags: [] as 'suspected_poisoning'[],
       }));
-    const byHash = new Map<string, ActivityItem>();
-    const key = (i: ActivityItem) => `${i.hash.toLowerCase()}|${i.assetId}`;
-    for (const i of local) byHash.set(key(i), i);
-    // Remote wins for status once indexed, but keep local-only pending items.
-    // flags is defaulted here because the list dereferences it unconditionally.
-    for (const i of remote.data ?? []) byHash.set(key(i), { ...i, flags: (i.flags ?? []) as 'suspected_poisoning'[] });
-    return [...byHash.values()].sort((a, b) => Date.parse(b.timestamp) - Date.parse(a.timestamp));
-  }, [account, address, localTxs, network.id, remote.data]);
+    return mergeActivity(network.id, local, remote.data ?? []);
+  }, [account, address, bitcoin, hedera, localTxs, network.id, remote.data]);
 
   return { items, isLoading: remote.isLoading && items.length === 0, remote };
 }

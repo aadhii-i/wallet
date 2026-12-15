@@ -82,6 +82,26 @@ func (e *pwEnv) do(as *auth.Principal, method, path string, body any) (int, map[
 
 // register enrols username + password for p the way the browser does.
 func (e *pwEnv) register(p *auth.Principal, username, password string) (int, map[string]any) {
+	return e.registerBundle(p, username, password, 1, 48)
+}
+
+func TestInvalidBundlePreservesLogin(t *testing.T) {
+	e := newPwEnv(t)
+	p := e.user(true)
+	if status, _ := e.register(p, "rotation_test", "original fixture 42!"); status != http.StatusOK {
+		t.Fatal(status)
+	}
+	for _, bad := range [][2]int{{2, 48}, {1, 31}, {1, 33}, {1, 52}} {
+		if status, _ := e.registerBundle(p, "rotation_test", "changed fixture 43!", bad[0], bad[1]); status != http.StatusBadRequest {
+			t.Fatal(status)
+		}
+	}
+	if status, _ := e.login("rotation_test", "original fixture 42!"); status != http.StatusOK {
+		t.Fatal(status)
+	}
+}
+
+func (e *pwEnv) registerBundle(p *auth.Principal, username, password string, version, size int) (int, map[string]any) {
 	e.t.Helper()
 	client, _ := opaqueConfig().Client()
 	req, err := client.RegistrationInit([]byte(password))
@@ -105,7 +125,7 @@ func (e *pwEnv) register(p *auth.Principal, username, password string) (int, map
 	}
 	return e.do(p, http.MethodPost, "/v1/recovery/password/register/finish", map[string]any{
 		"username": username, "registrationRecord": b64.EncodeToString(record.Serialize()),
-		"bundle": map[string]any{"version": 1, "nonce": b64.EncodeToString(make([]byte, 12)), "ciphertext": b64.EncodeToString(bytes.Repeat([]byte{7}, 48))},
+		"bundle": map[string]any{"version": version, "nonce": b64.EncodeToString(make([]byte, 12)), "ciphertext": b64.EncodeToString(bytes.Repeat([]byte{7}, size))},
 	})
 }
 

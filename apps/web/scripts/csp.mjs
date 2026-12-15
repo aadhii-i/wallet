@@ -71,6 +71,10 @@ export function inlineScriptHashes(html) {
 
 export function cspForHtml(html, { apiOrigin, extraConnect = [] } = {}) {
   const hashes = inlineScriptHashes(html);
+  if (process.env.NEXT_PUBLIC_ENABLE_SEPOLIA_CONNECT === 'true') {
+    extraConnect = [...extraConnect, 'wss://relay.walletconnect.com', 'wss://relay.walletconnect.org',
+      'https://verify.walletconnect.com', 'https://verify.walletconnect.org'];
+  }
   return [
     "default-src 'none'",
     `script-src 'self' ${hashes.join(' ')}`.trim(),
@@ -78,7 +82,7 @@ export function cspForHtml(html, { apiOrigin, extraConnect = [] } = {}) {
     "style-src 'self' 'unsafe-inline'",
     "img-src 'self' data: blob:",
     "font-src 'self'",
-    `connect-src 'self' ${apiOrigin ?? ''} ${HEDERA_CONNECT_SRC.join(' ')} ${extraConnect.join(' ')}`.replace(/\s+/g, ' ').trim(),
+    `connect-src 'self' https://ipfs.io/ipfs/ ${apiOrigin ?? ''} ${HEDERA_CONNECT_SRC.join(' ')} ${extraConnect.join(' ')}`.replace(/\s+/g, ' ').trim(),
     "worker-src 'self'",
     "manifest-src 'self'",
     "frame-ancestors 'none'",

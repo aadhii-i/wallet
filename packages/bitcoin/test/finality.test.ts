@@ -29,6 +29,26 @@ function adapter(chain: 'mainnet' | 'testnet4', lookup: BitcoinDataSource['getTr
 }
 
 describe('Bitcoin confirmation policy', () => {
+  it('rejects another transaction and a signed payload for a different network', async () => {
+    const btc = adapter('mainnet', async () => ({
+      hash: '22'.repeat(32), status: 'confirmed', confirmations: 8,
+    }));
+    await expect(btc.waitForFinal('11'.repeat(32))).rejects.toMatchObject({ retryable: false });
+    await expect(btc.broadcastTransaction({
+      networkId: adapter('testnet4', async () => null).network.id, raw: '0x00', hash: '0x00',
+    })).rejects.toThrow(/network mismatch/);
+  });
+
+  it('requires a verified conflicting input even when a provider reports replacement', async () => {
+    const hash = '11'.repeat(32);
+    const btc = adapter('testnet4', async () => ({hash,status:'replaced',confirmations:0}));
+    await expect(btc.waitForFinal(hash)).rejects.toMatchObject({code:'BROADCAST_UNKNOWN',retryable:false});
+  });
+  it.each(['failed', 'dropped'] as const)('returns %s without waiting for confirmations', async status => {
+    const hash = '11'.repeat(32);
+    const btc = adapter('testnet4', async () => ({ hash, status, confirmations: 0 }));
+    expect((await btc.waitForFinal(hash)).status).toBe(status);
+  });
   for (const [chain, required] of [
     ['mainnet', 6],
     ['testnet4', 3],

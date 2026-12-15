@@ -2,6 +2,7 @@ import { secp256k1 } from '@noble/curves/secp256k1.js';
 import { keccak_256 } from '@noble/hashes/sha3.js';
 import { concatBytes, fromHex, toHex, utf8ToBytes } from '../encoding';
 import { ConfirmationRegistry } from './confirmation';
+import { reviewMail } from './mail';
 import type { HDKeyring } from './keyring';
 import {
   SignerError,
@@ -68,7 +69,7 @@ export class HDSigner implements Signer {
       throw new SignerError('UNSUPPORTED', 'Bitcoin PSBTs are signed by the Bitcoin signer');
     }
 
-    if (payload.kind === 'hedera-transfer' || payload.kind === 'hedera-shared') {
+    if (payload.kind === 'hedera-transfer' || payload.kind === 'hedera-shared' || payload.kind === 'hedera-hts') {
       throw new SignerError('UNSUPPORTED', 'Hedera transfers are signed by the key worker');
     }
 
@@ -92,18 +93,23 @@ export class HDSigner implements Signer {
         const sig = this.keyring.withEvmPrivateKey(account.hdIndex, (pk) => signDigest(digest, pk));
         return { kind: 'evm-ecdsa', signerKind: this.kind, ...sig };
       }
+      case 'evm-typed-mail':
       case 'evm-personal-message': {
-        const msg = fromHex(payload.message);
-        const digest = keccak_256(
-          concatBytes(utf8ToBytes(`\x19Ethereum Signed Message:\n${msg.length}`), msg),
-        );
+        const digest = payload.kind === 'evm-typed-mail'
+          ? fromHex(reviewMail(payload.json, payload.from).digest)
+          : personalDigest(payload.message);
         const sig = this.keyring.withEvmPrivateKey(account.hdIndex, (pk) => signDigest(digest, pk));
         const v = sig.yParity + 27;
         const signature = `${sig.r}${sig.s.slice(2)}${v.toString(16).padStart(2, '0')}` as Hex;
-        return { kind: 'evm-personal', signerKind: this.kind, signature };
+        return { kind: payload.kind === 'evm-typed-mail' ? 'evm-typed-mail' : 'evm-personal', signerKind: this.kind, signature };
       }
     }
   }
+}
+
+function personalDigest(message: Hex) {
+  const msg = fromHex(message);
+  return keccak_256(concatBytes(utf8ToBytes(`\x19Ethereum Signed Message:\n${msg.length}`), msg));
 }
 
 function signDigest(digest: Uint8Array, privateKey: Uint8Array): { r: Hex; s: Hex; yParity: 0 | 1 } {

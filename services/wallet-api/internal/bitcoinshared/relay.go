@@ -1,4 +1,4 @@
-// Package bitcoinshared relays public Bitcoin signing messages. It never holds
+// Package bitcoinshared relays opaque Bitcoin packets and legacy signing messages. It never holds
 // native keys or Raccoon shares, and never signs or broadcasts transactions.
 package bitcoinshared
 
@@ -15,6 +15,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -114,6 +115,7 @@ func signingText(wallet, account string, q request) string {
 	return string(bytes)
 }
 func (r *Relay) authorize(w http.ResponseWriter, req *http.Request) (*store.SharedWallet, *store.SharedMember, string, bool) {
+	w.Header().Set("Cache-Control", "private, no-store")
 	principal := auth.FromContext(req.Context())
 	walletID, e1 := uuid.Parse(chi.URLParam(req, "walletId"))
 	accountID, e2 := uuid.Parse(chi.URLParam(req, "accountId"))
@@ -152,7 +154,16 @@ func (r *Relay) get(w http.ResponseWriter, req *http.Request) {
 		httpx.InternalError(w, req, "INTERNAL", "")
 		return
 	}
-	httpx.WriteJSON(w, http.StatusOK, map[string]any{"messages": messages})
+	if session == "allocations" && req.URL.Query().Get("sync") == "1" {
+		// The latest 512 rows form a sliding window. Present them oldest first.
+		sort.Slice(messages, func(i, j int) bool {
+			if messages[i].CreatedAt.Equal(messages[j].CreatedAt) {
+				return messages[i].ID < messages[j].ID
+			}
+			return messages[i].CreatedAt.Before(messages[j].CreatedAt)
+		})
+	}
+	httpx.WriteMessages(w, req, scope+"|"+session, messages)
 }
 func (r *Relay) post(w http.ResponseWriter, req *http.Request) {
 	wallet, member, scope, ok := r.authorize(w, req)
@@ -170,8 +181,8 @@ func (r *Relay) post(w http.ResponseWriter, req *http.Request) {
 		httpx.Conflict(w, req, "STALE_MEMBERSHIP", "refresh the shared wallet")
 		return
 	}
-	allowed := map[string]bool{"enrollment": true, "policy": true, "proposal": true, "approve": true, "r1": true, "r2": true, "r3": true, "partial": true, "final": true}
-	if !allowed[q.Kind] || (q.Session != "enrollment" && !validSession(q.Session)) || ((q.Kind == "enrollment" || q.Kind == "policy") != (q.Session == "enrollment")) {
+	allowed := map[string]bool{"attest": true, "channel": true, "allocation": true, "disclose": true, "enrollment": true, "policy": true, "proposal": true, "approve": true, "r1": true, "r2": true, "r3": true, "partial": true, "final": true}
+	if !allowed[q.Kind] || (q.Session != "enrollment" && !validSession(q.Session)) || ((q.Kind == "attest" || q.Kind == "channel" || q.Kind == "disclose" || q.Kind == "enrollment" || q.Kind == "policy") != (q.Session == "enrollment")) {
 		httpx.BadRequest(w, req, "INVALID_BODY", "invalid signing phase")
 		return
 	}
@@ -191,6 +202,20 @@ func (r *Relay) post(w http.ResponseWriter, req *http.Request) {
 			return
 		}
 	}
+	// Require completed distributed provisioning for new enrollments only.
+	// Do not strand the signing or migration path of already pinned policies.
+	if q.Kind == "enrollment" {
+		kg, _, lookup := r.st.SharedWallets().GetKeyGeneration(req.Context(), *wallet.KeyGenerationID)
+		if lookup != nil || kg == nil {
+			httpx.WriteProblem(w, req, http.StatusServiceUnavailable, "KEYGEN_UNAVAILABLE", "Key generation unavailable", "cannot verify Bitcoin enrollment")
+			return
+		}
+		if kg.ID != *wallet.KeyGenerationID || kg.WalletID != wallet.ID || kg.MembershipVersion != wallet.MembershipVersion ||
+			kg.Status != store.KeygenComplete || kg.Mode != store.KeygenModeDKG {
+			httpx.Conflict(w, req, "BITCOIN_DKG_REQUIRED", "new Bitcoin enrollment requires a completed DKG for this membership")
+			return
+		}
+	}
 	if r.migrationGuard != nil {
 		if err := r.migrationGuard(req.Context(), wallet.ID.String(), chi.URLParam(req, "accountId"), q.Kind, q.Session, q.Payload); err != nil {
 			httpx.Conflict(w, req, "NATIVE_MIGRATION_IN_PROGRESS", err.Error())
@@ -203,13 +228,17 @@ func (r *Relay) post(w http.ResponseWriter, req *http.Request) {
 		httpx.Conflict(w, req, "MESSAGE_CONFLICT", "message already committed differently or room limit reached")
 		return
 	}
+	if req.URL.Query().Get("receipt") == "id" {
+		httpx.WriteJSON(w, http.StatusOK, map[string]string{"id": message.ID})
+		return
+	}
 	httpx.WriteJSON(w, http.StatusOK, message)
 }
 func validSession(s string) bool { _, err := uuid.Parse(s); return err == nil }
 
 func (r *Relay) read(ctx context.Context, scope, session string) ([]Message, error) {
 	if r.pool != nil {
-		rows, err := r.pool.Query(ctx, "SELECT body FROM bitcoin_shared_messages WHERE scope=$1 AND (($2='recent' AND kind='proposal' AND created_at>now()-interval '24 hours') OR session=$2) ORDER BY created_at LIMIT 512", scope, session)
+		rows, err := r.pool.Query(ctx, "SELECT body FROM bitcoin_shared_messages WHERE scope=$1 AND (($2='allocations' AND kind='allocation') OR ($2='recent' AND kind='proposal' AND created_at>now()-interval '24 hours') OR session=$2) ORDER BY CASE WHEN $2='allocations' THEN created_at END DESC, created_at,id LIMIT 512", scope, session)
 		if err != nil {
 			return nil, err
 		}
@@ -232,9 +261,12 @@ func (r *Relay) read(ctx context.Context, scope, session string) ([]Message, err
 	defer r.mu.Unlock()
 	out := []Message{}
 	for _, message := range r.messages[scope] {
-		if message.Session == session || (session == "recent" && message.Kind == "proposal" && time.Since(message.CreatedAt) < 24*time.Hour) {
+		if message.Session == session || (session == "allocations" && message.Kind == "allocation") || (session == "recent" && message.Kind == "proposal" && time.Since(message.CreatedAt) < 24*time.Hour) {
 			out = append(out, message)
 		}
+	}
+	if session == "allocations" && len(out) > 512 {
+		out = out[len(out)-512:]
 	}
 	return out, nil
 }

@@ -237,3 +237,15 @@ describe('ApiClient', () => {
     });
   });
 });
+
+it('rejects plaintext shared Bitcoin posts and mixed encrypted/plain payloads before network access',async()=>{
+  const api=fakeApi(), c=await client(api);
+  for(const kind of ['proposal','enrollment','policy','partial','allocation','disclose','channel']) {
+    await expect(c.postBitcoinShared('w','a','k',1,kind,'enrollment',{xpub:'secret'})).rejects.toThrow();
+  }
+  await expect(c.postBitcoinShared('w','a','k',1,'proposal','session',{
+    v:'btc-private-1',boxes:[['a','b'],['c','d']],data:'cipher',iv:'iv',roster:'hash',signature:'sig',psbt:'secret'
+  })).rejects.toThrow();
+  await expect(c.postBitcoinMigrationRecord('w','a','k',1,'proposal','session',{})).rejects.toThrow();
+  expect(api.calls).toHaveLength(0);
+});

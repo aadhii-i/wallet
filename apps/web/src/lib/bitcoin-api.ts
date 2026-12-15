@@ -4,7 +4,7 @@ import type { BitcoinChain, Page, TxLookup } from '@qd/blockchain';
 import type { BitcoinDataSource, BtcFeeEstimates, BtcUtxo } from '@qd/bitcoin';
 import { scriptPubKeyHex } from '@qd/bitcoin';
 import { getApi } from './api';
-import { bitcoinWalletHistory } from './bitcoin-history';
+import { bitcoinHistoryItems, bitcoinWalletHistory } from './bitcoin-history';
 import { ApiError } from '@qd/rpc';
 import { assertBitcoinNetwork, assertLiveBitcoinFees } from './bitcoin-readiness';
 
@@ -54,6 +54,10 @@ export function createBitcoinDataSource(chain: BitcoinNetworkName): BitcoinDataS
   return {
     chain,
 
+    async getOutspend(txid: string, vout: number) {
+      await ensureNetwork();
+      return (await getApi()).btcOutspend(chain, txid, vout);
+    },
     async getRawTransaction(txid: string): Promise<string> {
       await ensureNetwork();
       return (await (await getApi()).btcRawTransaction(chain, txid)).raw;
@@ -98,6 +102,7 @@ export function createBitcoinDataSource(chain: BitcoinNetworkName): BitcoinDataS
       await ensureNetwork();
       try {
         const tx = await (await getApi()).btcTransaction(chain, hash);
+        if (tx.txid.toLowerCase() !== hash.toLowerCase()) throw new Error('Bitcoin transaction mismatch');
         if (!Number.isSafeInteger(tx.confirmations) || tx.confirmations < 0)
           throw new Error('Invalid Bitcoin confirmation count');
         return {
@@ -119,7 +124,7 @@ export function createBitcoinDataSource(chain: BitcoinNetworkName): BitcoinDataS
       await ensureNetwork();
       const res = await (await getApi()).btcHistory(chain, address, cursor);
       return {
-        items: res.items,
+        items: bitcoinHistoryItems(res.items, chain),
         ...(res.nextCursor ? { nextCursor: res.nextCursor } : {}),
       };
     },
@@ -136,7 +141,7 @@ export function createBitcoinDataSource(chain: BitcoinNetworkName): BitcoinDataS
         async (address, next) => {
           const result = await api.btcHistory(chain, address, next);
           return {
-            items: result.items,
+            items: bitcoinHistoryItems(result.items, chain),
             ...(result.nextCursor ? { nextCursor: result.nextCursor } : {}),
           };
         },
@@ -144,15 +149,17 @@ export function createBitcoinDataSource(chain: BitcoinNetworkName): BitcoinDataS
       );
     },
 
-    async broadcast(rawHex: string): Promise<string> {
+    async broadcast(rawHex: string, guard?: () => void): Promise<string> {
       await ensureNetwork(true);
-      const { txid } = await (await getApi()).btcBroadcast(chain, rawHex);
+      const api = await getApi();
+      guard?.();
+      const { txid } = await api.btcBroadcast(chain, rawHex);
       return txid;
     },
   };
 }
 
-/** A zero-confirmation transaction is pending; a dropped one is gone. */
+/** Zero confirmations alone cannot distinguish pending from evicted. */
 function mapStatus(status: TxStatus, confirmations: number): TxStatus {
   if (status === 'confirmed' && confirmations === 0) return 'pending';
   return status;

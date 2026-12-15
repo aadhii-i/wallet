@@ -6,6 +6,8 @@ import { HDKeyring, btcChangePath, bytesToHex, fromHex, hashPayload, type Signin
 import { BITCOIN_NETWORKS, type BitcoinNetwork } from '@qd/blockchain';
 import {
   BitcoinAdapter,
+  inspectPayment,
+  retryReview,
   BitcoinSigner,
   buildPsbt,
   dustLimit,
@@ -147,6 +149,34 @@ describe('recoverable internal keys', () => {
 });
 
 describe('untrusted UTXOs and signed intent', () => {
+  it.each(['p2wpkh','p2tr'] as const)('rechecks reserved %s inputs and exact retry details', async type => {
+    const unsigned = build(type);
+    const signed = sign(unsigned);
+    const saved = { txid: signed.txid, raw: signed.rawHex };
+    const input = unsigned.inputs[0]!;
+    const source: BitcoinDataSource = {
+      chain: 'testnet4', getTipHeight: async () => 1n, getHistory: async () => ({ items: [] }),
+      getFees: async () => { throw Error('no quote'); }, broadcast: async () => { throw Error('no network'); },
+      getTransaction: async () => null, getRawTransaction: async () => input.previousTx!,
+      getUtxos: async () => [input], getOutspend: async () => ({spent:false}),
+    };
+    const reserved = new Set([input.txid + ':' + input.vout]);
+    const addresses = [unsigned.from, unsigned.changeAddress];
+    expect(await retryReview(source, source.chain, saved, addresses, reserved)).toEqual({
+      amount: unsigned.amount, to: unsigned.to, change: unsigned.change, fee: unsigned.fee,
+    });
+    await expect(retryReview(source, source.chain, saved, addresses, new Set())).rejects.toThrow(/reserved/);
+    await expect(retryReview({...source,getUtxos:async () => []}, source.chain, saved, addresses, reserved)).rejects.toThrow();
+    await expect(retryReview(source, 'mainnet', saved, addresses, reserved)).rejects.toThrow();
+    await expect(retryReview(source, source.chain, saved, [unsigned.from], reserved)).rejects.toThrow();
+    expect(await inspectPayment(source, saved)).toEqual({state:'unseen'});
+    expect(await inspectPayment({...source,getOutspend:async () => ({spent:true,txid:saved.txid,vin:0})}, saved))
+      .toEqual({state:'unknown'});
+    const unrelated = sign(build(type, [coin(unsigned.from, 99000n, 9)]));
+    await expect(inspectPayment({...source, getRawTransaction:async () => unrelated.rawHex,
+      getOutspend: async () => ({spent:true,txid:unrelated.txid,vin:0})}, saved)).rejects.toThrow(/outpoint/);
+    await expect(inspectPayment(source, {...saved,txid:'a'.repeat(64)})).rejects.toThrow(/mismatch/);
+  });
   it('rejects a signed response for a different reviewed transaction', () => {
     const expected = build();
     const other = build('p2wpkh', [coin(expected.from, 100_000n, 3)]);
@@ -157,7 +187,8 @@ describe('untrusted UTXOs and signed intent', () => {
       payload: p,
       confirmation: signer.confirmations.issue(p),
     });
-    const source = {} as BitcoinDataSource;
+    const source = { chain: 'testnet4' } as BitcoinDataSource;
+    expect(() => new BitcoinAdapter({network, dataSource:{...source,chain:'mainnet'}})).toThrow(/network mismatch/);
     const adapter = new BitcoinAdapter({ network, dataSource: source });
     expect(() => adapter.assembleSigned(expected, signature)).toThrow(/differs/);
     expect(adapter.assembleSigned(other, signature).hash).toMatch(/^0x[0-9a-f]{64}$/);
@@ -243,6 +274,7 @@ describe('untrusted UTXOs and signed intent', () => {
   it('rechecks spent coins, and Max leaves room for the fee', async () => {
     const unsigned = build();
     let available = unsigned.inputs.slice();
+    const held = new Set<string>();
     const source: BitcoinDataSource = {
       chain: 'testnet4',
       getTipHeight: async () => 100n,
@@ -259,11 +291,21 @@ describe('untrusted UTXOs and signed intent', () => {
       wallet: {
         discover: async () => ({ addresses: [{ address: unsigned.from }], highestUsed: -1 }),
         change: async () => ({ address: unsigned.changeAddress, index: 0 }),
-        unavailable: async () => new Set(),
+        unavailable: async () => held,
       },
     });
     expect(await adapter.maxAmount(unsigned.from)).toBeLessThan(available[0]!.value);
+    expect(await adapter.maxAmount(unsigned.from, 'p2wpkh')).toBe((await adapter.maxAmount(unsigned.from, 'p2tr')) + 36n);
     await expect(adapter.revalidate(unsigned)).resolves.toBeUndefined();
+    const listed = available[0]!;
+    held.add(listed.txid + ':' + listed.vout);
+    const pending = coin(unsigned.from, 1234n, 20);
+    pending.confirmations = 0;
+    available.push(pending);
+    expect(await adapter.balanceBreakdown(unsigned.from)).toEqual({
+      total:listed.value + 1234n, pending:1234n, reserved:listed.value, confirmedFree:0n, immature:0n,
+    });
+    expect(await adapter.maxAmount(unsigned.from)).toBe(0n);
     available = [];
     await expect(adapter.revalidate(unsigned)).rejects.toThrow(/no longer/);
   });

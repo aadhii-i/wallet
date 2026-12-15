@@ -135,6 +135,35 @@ func (h *Handlers) GetHistory(w http.ResponseWriter, r *http.Request) {
 	httpx.WriteJSON(w, http.StatusOK, resp)
 }
 
+// GetOutspend returns a candidate spender. Clients must verify its raw input.
+func (h *Handlers) GetOutspend(w http.ResponseWriter, r *http.Request) {
+	network, ok := h.resolve(w, r)
+	if !ok {
+		return
+	}
+	hash := chi.URLParam(r, "hash")
+	index := chi.URLParam(r, "vout")
+	n, err := strconv.ParseUint(index, 10, 32)
+	if !validTxID(hash) || err != nil || strconv.FormatUint(n, 10) != index {
+		httpx.BadRequest(w, r, "INVALID_OUTPOINT", "invalid Bitcoin outpoint")
+		return
+	}
+	body, err := h.services[network].esplora.get(r.Context(), "/tx/"+hash+"/outspend/"+index)
+	var result struct {
+		Spent *bool   `json:"spent"`
+		TxID  string  `json:"txid,omitempty"`
+		Vin   *uint32 `json:"vin,omitempty"`
+	}
+	if err != nil || json.Unmarshal(body, &result) != nil || result.Spent == nil ||
+		(*result.Spent && (!validTxID(result.TxID) || result.Vin == nil)) ||
+		(!*result.Spent && (result.TxID != "" || result.Vin != nil)) {
+		httpx.WriteProblem(w, r, http.StatusServiceUnavailable, "BTC_OUTSPEND_UNAVAILABLE", "Spend status unavailable", "cannot establish output status")
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	httpx.WriteJSON(w, http.StatusOK, result)
+}
+
 // GetTransaction implements GET /v1/btc/{network}/tx/{hash}.
 func (h *Handlers) GetTransaction(w http.ResponseWriter, r *http.Request) {
 	network, ok := h.resolve(w, r)

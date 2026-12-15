@@ -29,35 +29,24 @@ export function selectCoins(
   if (target <= 0n || target > MAX_BITCOIN_SATS) throw new RangeError('Invalid target amount');
   validateUtxos(utxos);
   const rate = clampFeeRate(feeRate);
-  const sorted = [...utxos]
-    .filter(
-      (u) =>
-        u.value > BigInt(Math.ceil((addressType === 'p2tr' ? 58 : 69) * rate)) &&
-        u.confirmations >= 1 &&
-        (!u.coinbase || u.confirmations >= 100),
-    )
-    .sort((a, b) => (a.value === b.value ? 0 : a.value > b.value ? -1 : 1));
-
+  if (target < dustLimit(recipientType)) throw new RangeError('Recipient amount is below dust');
+  const sorted = spendableCoins(utxos, rate, addressType);
   const selected: BtcUtxo[] = [];
   let total = 0n;
   for (const utxo of sorted) {
-    if (selected.length >= MAX_SPEND_INPUTS) break;
     selected.push(utxo);
     total += utxo.value;
     const vsizeNoChange = estimateVsize(selected.length, addressType, 1, recipientType);
     const feeNoChange = BigInt(Math.ceil(vsizeNoChange * rate));
     if (total < target + feeNoChange) continue;
-
     const vsizeWithChange = estimateVsize(selected.length, addressType, 2, recipientType);
     const feeWithChange = BigInt(Math.ceil(vsizeWithChange * rate));
     const change = total - target - feeWithChange;
     if (change >= dustLimit(addressType)) {
       return { inputs: selected, total, change, fee: feeWithChange, vsize: vsizeWithChange };
     }
-    // Change would be dust: everything left over becomes fee.
     return { inputs: selected, total, change: 0n, fee: total - target, vsize: vsizeNoChange };
   }
-
   throw new WalletError({
     code: 'INSUFFICIENT_FUNDS',
     userTitle: 'Not enough Bitcoin',
@@ -65,6 +54,18 @@ export function selectCoins(
     fundsMoved: 'no',
     retryable: false,
   });
+}
+
+export function spendableCoins(utxos: readonly BtcUtxo[], rate: number, addressType: BitcoinAddressType) {
+  return [...utxos]
+    .filter(
+      (u) =>
+        u.value > BigInt(Math.ceil((addressType === 'p2tr' ? 58 : 69) * rate)) &&
+        u.confirmations >= 1 &&
+        (!u.coinbase || u.confirmations >= 100),
+    )
+    .sort((a, b) => (a.value === b.value ? 0 : a.value > b.value ? -1 : 1))
+    .slice(0, MAX_SPEND_INPUTS);
 }
 
 /** Sum of spendable outputs. */

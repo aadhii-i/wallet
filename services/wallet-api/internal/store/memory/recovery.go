@@ -212,6 +212,10 @@ func (r *recoveryStore) ListPolicyEscrows(ctx context.Context, userID uuid.UUID)
 func (r *recoveryStore) PutOpaqueRecord(ctx context.Context, rec *store.OpaqueRecord) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	return r.putRecord(rec)
+}
+
+func (r *recoveryStore) putRecord(rec *store.OpaqueRecord) error {
 	for uid, e := range r.opaque {
 		if uid != rec.UserID && strings.EqualFold(e.Username, rec.Username) {
 			return store.ErrConflict
@@ -320,9 +324,12 @@ func (r *recoveryStore) ResetAttempts(ctx context.Context, username string) erro
 	return nil
 }
 
-func (r *recoveryStore) CreateGrant(ctx context.Context, g *store.RecoveryGrant) error {
+func (r *recoveryStore) CreateGrant(ctx context.Context, g *store.RecoveryGrant, expectedRecord []byte) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	if rec := r.opaque[g.UserID]; rec == nil || !bytes.Equal(rec.Record, expectedRecord) {
+		return store.ErrNotFound
+	}
 	for _, e := range r.grants {
 		if bytes.Equal(e.TokenHash, g.TokenHash) {
 			return store.ErrConflict
@@ -334,7 +341,7 @@ func (r *recoveryStore) CreateGrant(ctx context.Context, g *store.RecoveryGrant)
 	return nil
 }
 
-func (r *recoveryStore) ClaimGrant(ctx context.Context, tokenHash []byte, now time.Time) (*store.RecoveryGrant, error) {
+func (r *recoveryStore) ClaimGrant(ctx context.Context, tokenHash []byte, now time.Time) (*store.RecoveryBundle, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	for _, g := range r.grants {
@@ -344,7 +351,12 @@ func (r *recoveryStore) ClaimGrant(ctx context.Context, tokenHash []byte, now ti
 			}
 			t := now
 			g.UsedAt = &t
-			cp := *g
+			b := r.bundles[g.UserID]
+			if b == nil {
+				return nil, store.ErrNotFound
+			}
+			cp := *b
+			cp.Nonce, cp.Ciphertext = cloneBytes(b.Nonce), cloneBytes(b.Ciphertext)
 			return &cp, nil
 		}
 	}
@@ -354,10 +366,14 @@ func (r *recoveryStore) ClaimGrant(ctx context.Context, tokenHash []byte, now ti
 func (r *recoveryStore) PutBundle(ctx context.Context, b *store.RecoveryBundle) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	r.putBundle(b)
+	return nil
+}
+
+func (r *recoveryStore) putBundle(b *store.RecoveryBundle) {
 	cp := *b
 	cp.Nonce, cp.Ciphertext = cloneBytes(b.Nonce), cloneBytes(b.Ciphertext)
 	r.bundles[b.UserID] = &cp
-	return nil
 }
 
 func (r *recoveryStore) GetBundle(ctx context.Context, userID uuid.UUID) (*store.RecoveryBundle, error) {

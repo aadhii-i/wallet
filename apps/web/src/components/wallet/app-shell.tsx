@@ -18,6 +18,7 @@ import {
   walletModeForRoute,
 } from '@/lib/wallet-navigation';
 import { sharedLocation } from '@/lib/shared-navigation';
+import { connectionsEnabled } from '@/lib/dapp';
 
 export interface NavItem {
   href: string;
@@ -31,6 +32,9 @@ export interface NavItem {
 /** Data-driven navigation (spec §7.3): enabling Web3 later changes one field. */
 export const NAV: NavItem[] = [
   { href: '/home', label: 'Home', icon: Home, status: 'live', mobile: true },
+  ...(connectionsEnabled
+    ? [{ href: '/web3', label: 'Web3', icon: ClipboardCheck, status: 'live' as const, mobile: false }]
+    : []),
   {
     href: '/assets',
     label: 'Assets',
@@ -186,11 +190,11 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   }
 
   return (
-    <div className="flex min-h-dvh">
+    <div className="wallet-workspace flex min-h-dvh">
       {!sending && (
         <nav
           aria-label="Main"
-          className="sticky top-0 hidden h-dvh w-60 shrink-0 flex-col gap-1 border-r border-line px-4 py-6 lg:flex"
+          className="sticky top-0 hidden h-dvh w-56 shrink-0 flex-col gap-1 border-r border-line bg-surface/85 px-4 py-6 lg:flex"
         >
           <div className="mb-6 px-2">
             <Logo />
@@ -211,8 +215,13 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       )}
       <div className="flex min-w-0 flex-1 justify-center">
         <main
-          className={`w-full min-w-0 px-4 pt-3 lg:px-8 lg:pt-8 ${sending ? 'max-w-[680px] pb-[calc(16px+env(safe-area-inset-bottom))]' : `${wide ? 'max-w-[1120px]' : 'max-w-[800px]'} pb-[calc(96px+env(safe-area-inset-bottom))] lg:pb-12`}`}
+          className={`w-full min-w-0 px-4 pt-3 lg:px-8 lg:pt-8 ${sending ? 'max-w-[680px] pb-[calc(16px+env(safe-area-inset-bottom))]' : `${wide ? 'max-w-[1200px]' : 'max-w-[800px]'} pb-[calc(96px+env(safe-area-inset-bottom))] lg:pb-12`}`}
         >
+          {!sending && (
+            <div className="mb-4 flex items-center lg:hidden">
+              <Logo size={32} />
+            </div>
+          )}
           {sharedEnabled && (
             <WalletModeSwitch
               mode={mode}

@@ -59,6 +59,48 @@ func Recovery(t *testing.T, st store.Store) {
 	ctx := context.Background()
 	rec := st.Recovery()
 
+	t.Run("atomic password rotation and disable", func(t *testing.T) {
+		id := newUser(t, st)
+		now := time.Now().UTC()
+		record := &store.OpaqueRecord{UserID: id, Username: id.String()[:20], Record: []byte{1}, CreatedAt: now, UpdatedAt: now}
+		b := &store.RecoveryBundle{UserID: id, Version: 1, Nonce: make([]byte, 12), Ciphertext: []byte{1}, UpdatedAt: now}
+		created, err := rec.SetPasswordRecovery(ctx, id, record, b, now)
+		must(t, err)
+		if !created {
+			t.Fatal("missing password method")
+		}
+		sid := uuid.New()
+		must(t, rec.CreateLoginState(ctx, &store.OpaqueLoginState{ID: sid, Username: record.Username, UserID: &id, State: []byte{1}, ExpiresAt: now.Add(time.Minute)}))
+		grant := &store.RecoveryGrant{ID: uuid.New(), UserID: id, TokenHash: []byte(uuid.NewString()[:32]), ExpiresAt: now.Add(time.Minute)}
+		must(t, rec.CreateGrant(ctx, grant, record.Record))
+		record.Record = []byte{2}
+		b.Ciphertext = []byte{2}
+		b.UserID = uuid.New()
+		if _, err := rec.SetPasswordRecovery(ctx, id, record, b, now); err == nil {
+			t.Fatal("accepted mismatched user")
+		}
+		old, err := rec.GetOpaqueRecordByUser(ctx, id)
+		must(t, err)
+		if old.Record[0] != 1 {
+			t.Fatal("changed old credential")
+		}
+		b.UserID = id
+		_, err = rec.SetPasswordRecovery(ctx, id, record, b, now)
+		must(t, err)
+		if _, err := rec.TakeLoginState(ctx, sid, now); err == nil {
+			t.Fatal("old login state survived rotation")
+		}
+		_, err = rec.ClaimGrant(ctx, grant.TokenHash, now)
+		wantErr(t, err, store.ErrNotFound)
+		wantErr(t, rec.CreateGrant(ctx, grant, []byte{1}), store.ErrNotFound)
+		_, err = rec.SetPasswordRecovery(ctx, id, nil, nil, now)
+		must(t, err)
+		_, err = rec.GetBundle(ctx, id)
+		wantErr(t, err, store.ErrNotFound)
+		_, err = rec.GetOpaqueRecordByUser(ctx, id)
+		wantErr(t, err, store.ErrNotFound)
+	})
+
 	t.Run("seed keys are unique and one per user", func(t *testing.T) {
 		a, b := newUser(t, st), newUser(t, st)
 		key := "seed-" + uuid.NewString()
@@ -181,10 +223,13 @@ func Recovery(t *testing.T, st store.Store) {
 		hash := make([]byte, 32)
 		copy(hash, uuid.New().NodeID())
 		copy(hash[16:], []byte(uuid.NewString()))
-		must(t, rec.CreateGrant(ctx, &store.RecoveryGrant{ID: uuid.New(), UserID: a, TokenHash: hash, ExpiresAt: now.Add(5 * time.Minute)}))
+		grant := &store.RecoveryGrant{ID: uuid.New(), UserID: a, TokenHash: hash, ExpiresAt: now.Add(5 * time.Minute)}
+		wantErr(t, rec.CreateGrant(ctx, grant, []byte("r1")), store.ErrNotFound)
+		must(t, rec.PutBundle(ctx, &store.RecoveryBundle{UserID: a, Version: 1, Nonce: make([]byte, 12), Ciphertext: []byte("paired"), UpdatedAt: now}))
+		must(t, rec.CreateGrant(ctx, grant, []byte("r3")))
 		g, err := rec.ClaimGrant(ctx, hash, now)
 		must(t, err)
-		if g.UserID != a {
+		if g.UserID != a || string(g.Ciphertext) != "paired" {
 			t.Fatal("grant user")
 		}
 		_, err = rec.ClaimGrant(ctx, hash, now)
