@@ -50,6 +50,8 @@ const (
 	KeygenFailVerification      = "share_verification_failed"
 	// KeygenFailOldAccountsFunded: an upgrade found funds at the replaced key's accounts.
 	KeygenFailOldAccountsFunded = "old_accounts_funded"
+	// KeygenFailTrialAttempts: a DKG trial set was restarted too often.
+	KeygenFailTrialAttempts = "trial_attempts_exhausted"
 )
 
 // KeygenMode: trusted dealer (ADR 0018) or distributed key generation (ADR 0027).
@@ -61,7 +63,8 @@ const (
 )
 
 // DKG message kinds (ADR 0027). From/To are party indices; To = 0 is public.
-// SetIndex is the trial-signing set for trial1..3, else 0.
+// SetIndex is the trial-signing set for trial1..3 and trial_restart, else 0.
+// Attempt is the trial attempt of that set (trial kinds only, else 0).
 const (
 	DkgCommitR  = "commit_r"
 	DkgRevealR  = "reveal_r"
@@ -72,7 +75,13 @@ const (
 	DkgTrial1   = "trial1"
 	DkgTrial2   = "trial2"
 	DkgTrial3   = "trial3"
+	// DkgTrialRestart: a party lost its round state; attempt Attempt of set
+	// SetIndex is abandoned and the set signs again under attempt+1.
+	DkgTrialRestart = "trial_restart"
 )
+
+// MaxDkgTrialAttempts bounds restarts per trial set; the ceremony fails beyond it.
+const MaxDkgTrialAttempts = 8
 
 type DkgMessage struct {
 	KeygenID  uuid.UUID
@@ -80,6 +89,7 @@ type DkgMessage struct {
 	From      int
 	To        int
 	SetIndex  int
+	Attempt   int
 	Payload   []byte
 	Signature []byte
 	CreatedAt time.Time

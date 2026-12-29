@@ -881,9 +881,9 @@ export class ApiClient {
     return (await this.json<{ messages: DkgMessage[] }>('GET', this.keygenPath(walletId, keygenId, `/dkg/${kind}`))).messages;
   }
 
-  dkgSubmit(walletId: string, keygenId: string, m: { kind: DkgKind; to?: number; setIndex?: number; payload: Uint8Array; signature?: string }) {
+  dkgSubmit(walletId: string, keygenId: string, m: { kind: DkgKind; to?: number; setIndex?: number; attempt?: number; payload: Uint8Array; signature?: string }) {
     return this.json<KeyGeneration>('POST', this.keygenPath(walletId, keygenId, '/dkg'), {
-      kind: m.kind, to: m.to ?? 0, setIndex: m.setIndex ?? 0, payload: toB64url(m.payload), signature: m.signature ?? '',
+      kind: m.kind, to: m.to ?? 0, setIndex: m.setIndex ?? 0, attempt: m.attempt ?? 0, payload: toB64url(m.payload), signature: m.signature ?? '',
     });
   }
 

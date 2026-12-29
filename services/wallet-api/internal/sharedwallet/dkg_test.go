@@ -21,7 +21,8 @@ func TestDkgVectors(t *testing.T) {
 	}
 	check("commitR", hex.EncodeToString(DkgCommitR(3, bytes.Repeat([]byte{1}, 32))), "7e8166a06b44241b1120af716ee606b80c697c9ba07032265493a0203a2fa6a2")
 	check("commitT", hex.EncodeToString(DkgCommitT(2, make([]byte, dkgTBytes))), "7b8879654017290a2776b781ab16f3e040e11a33fbfed2da14fd229846857d39")
-	check("trialSid", hex.EncodeToString(DkgTrialSID(kgID, 1)), "a2500d2978b188e4594c46f01bfe016d7656654643ba4d9802f7773a0dca7677")
+	check("trialSid", hex.EncodeToString(DkgTrialSID(kgID, 1, 0)), "a2500d2978b188e4594c46f01bfe016d7656654643ba4d9802f7773a0dca7677")
+	check("trialSidAttempt", hex.EncodeToString(DkgTrialSID(kgID, 1, 2)), "42e322d36ce92d091b506acc7a5877a4939377f9585d8cbb3a9766d04adbf284")
 	check("trialMsg", hex.EncodeToString(DkgTrialMessage(kgID, hex.EncodeToString(bytes.Repeat([]byte{0xab}, 32)))), "85b13479d7d396b03b1b18107bf27dfcff1af6ba3db833efd4496cad444f863d")
 	check("incoming", hex.EncodeToString(DkgIncomingDigest([]*store.DkgMessage{
 		{From: 2, Payload: bytes.Repeat([]byte{2}, 10)}, {From: 1, Payload: bytes.Repeat([]byte{1}, 10)},

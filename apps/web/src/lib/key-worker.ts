@@ -122,7 +122,7 @@ async function burnRaccoonSid(sid: string): Promise<void> {
  * with signer_state_lost and is retried with a new sid.
  */
 const signingParties = new Map<string, { party: QdParty; sid: Uint8Array; act: number[]; walletId: string }>();
-/** DKG trial-signing parties (R5), in worker memory only, by `${keygenId}/${setIndex}`. */
+/** DKG trial-signing parties (R5), in worker memory only, by `${keygenId}/${setIndex}/${attempt}`. */
 const dkgTrialParties = new Map<string, QdParty>();
 const ADDRESS_PROOF_RE = /^QDWallet-Address\|v1\|[0-9a-f-]{36}\|(0x[0-9a-f]{40})\|[0-9a-f-]{36}$/;
 const BTC_PROOF_RE =
@@ -1100,7 +1100,7 @@ const handlers: { [K in VaultOp]: (args: VaultOps[K]['req']) => Promise<VaultOps
   },
 
   /** R5: the sid, message and derivation index are derived here, never taken from the caller. */
-  async qdDkgTrialRound({ c, fingerprint, setIndex, act, round, inputs }) {
+  async qdDkgTrialRound({ c, fingerprint, setIndex, attempt, act, round, inputs }) {
     requireUnlocked();
     requireShareStore();
     touch();
@@ -1108,22 +1108,32 @@ const handlers: { [K in VaultOp]: (args: VaultOps[K]['req']) => Promise<VaultOps
     const state = await dkgStateOf(c.keygenId);
     const mine = dkgCombined(c, state);
     if (!mine || mine.fingerprint !== fingerprint) throw bad('The trial is for a different key than this device combined');
-    if (!Number.isInteger(setIndex) || setIndex < 0 || act.length !== c.threshold) throw bad('Malformed trial request');
-    const sid = dkgTrialSid(c.keygenId, setIndex);
+    if (!Number.isInteger(setIndex) || setIndex < 0 || !Number.isInteger(attempt) || attempt < 0 || attempt > 15 || act.length !== c.threshold) {
+      throw bad('Malformed trial request');
+    }
+    const sid = dkgTrialSid(c.keygenId, setIndex, attempt);
     const msg = dkgTrialMessage(c.keygenId, fingerprint);
-    const key = `${c.keygenId}/${setIndex}`;
+    const key = `${c.keygenId}/${setIndex}/${attempt}`;
     try {
       if (round === 1) {
         if (dkgTrialParties.has(key)) throw bad('Round 1 already produced for this trial');
         const party = new QdParty(dkgShare(c, state));
         if (!act.includes(party.index)) throw bad('This device is not in this trial set');
-        await burnRaccoonSid(toHex(sid).slice(2));
+        try {
+          await burnRaccoonSid(toHex(sid).slice(2));
+        } catch (e) {
+          // Round 1 of this attempt already ran here before a reload: its state is gone.
+          if (e instanceof OpError && /already been used/.test(e.message)) {
+            throw new OpError('SIGNER_STATE_LOST', 'This device already started this trial attempt before a reload');
+          }
+          throw e;
+        }
         const r1 = party.round1({ sid, act, derivationIndex: DKG_TRIAL_DERIVATION_INDEX, msg });
         dkgTrialParties.set(key, party);
         return { payload: toBase64Url(encodeRound1(r1)) };
       }
       const party = dkgTrialParties.get(key);
-      if (!party) throw new OpError('SIGNER_STATE_LOST', 'This device no longer holds the trial state; restart the key generation');
+      if (!party) throw new OpError('SIGNER_STATE_LOST', 'This device no longer holds the trial state (page reloaded); the set restarts');
       if (inputs.length !== act.length) throw bad('Wrong number of round inputs');
       const bytes = inputs.map(fromBase64Url);
       if (round === 2) return { payload: toBase64Url(encodeRound2(party.round2(sid, bytes.map((b, k) => decodeRound1(act[k]!, b))), act)) };

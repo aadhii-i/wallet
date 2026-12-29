@@ -293,8 +293,11 @@ export function dkgStateIndex(c: DkgCeremony, stateBytes: Uint8Array): number {
 }
 
 /** R5: the sid of trial set `setIndex` (32 bytes; burned like every sid). */
-export function dkgTrialSid(keygenId: string, setIndex: number): Uint8Array {
-  return sha3_256(concatBytes(te.encode('QD-dkg-trial-sid|'), te.encode(keygenId), te.encode(`|${setIndex}`)));
+export function dkgTrialSid(keygenId: string, setIndex: number, attempt = 0): Uint8Array {
+  // Attempt 0 keeps the original form; a restarted set (a device lost its
+  // round state) signs under a fresh sid, never reusing round state.
+  const suffix = attempt === 0 ? `|${setIndex}` : `|${setIndex}|${attempt}`;
+  return sha3_256(concatBytes(te.encode('QD-dkg-trial-sid|'), te.encode(keygenId), te.encode(suffix)));
 }
 
 /** R5: the message every trial signs; bound to the ceremony and the agreed key. */

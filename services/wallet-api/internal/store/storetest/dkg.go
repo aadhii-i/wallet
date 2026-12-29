@@ -61,6 +61,21 @@ func Dkg(t *testing.T, st store.Store) {
 	if len(tr) != 2 || tr[0].SetIndex != 1 || tr[1].SetIndex != 2 {
 		t.Fatalf("trial order %+v", tr)
 	}
+	// A restarted set: the same party's message for a later attempt is a new
+	// message; the same attempt twice still conflicts. A restart has no payload.
+	must(t, sw.PutDkgMessage(ctx, &store.DkgMessage{KeygenID: kg.ID, Kind: store.DkgTrialRestart, From: 1, SetIndex: 1}, now))
+	must(t, sw.PutDkgMessage(ctx, &store.DkgMessage{KeygenID: kg.ID, Kind: store.DkgTrial1, From: 1, SetIndex: 1, Attempt: 1, Payload: []byte("a2")}, now))
+	wantErr(t, sw.PutDkgMessage(ctx, &store.DkgMessage{KeygenID: kg.ID, Kind: store.DkgTrial1, From: 1, SetIndex: 1, Attempt: 1, Payload: []byte("a3")}, now), store.ErrConflict)
+	tr, err = sw.ListDkgMessages(ctx, kg.ID, store.DkgTrial1, -1)
+	must(t, err)
+	if len(tr) != 3 || tr[0].Attempt != 0 || tr[1].Attempt != 1 || string(tr[1].Payload) != "a2" || tr[2].SetIndex != 2 {
+		t.Fatalf("trial attempts %+v", tr)
+	}
+	rs, err := sw.ListDkgMessages(ctx, kg.ID, store.DkgTrialRestart, -1)
+	must(t, err)
+	if len(rs) != 1 || rs[0].Attempt != 0 || len(rs[0].Payload) != 0 {
+		t.Fatalf("trial restarts %+v", rs)
+	}
 	if es, _ := sw.ListDkgMessages(ctx, kg.ID, store.DkgEnvelope, 2); len(es) != 0 {
 		t.Fatal("envelope listed for another recipient")
 	}

@@ -325,16 +325,16 @@ func (r *sharedRepo) PutDkgMessage(ctx context.Context, m *store.DkgMessage, now
 		if kg.Mode != store.KeygenModeDKG {
 			return store.ErrKeygenClosed
 		}
-		_, err := tx.Exec(ctx, `INSERT INTO shared_dkg_messages (keygen_id, kind, from_party, to_party, set_index, payload, signature, created_at)
-			VALUES ($1,$2,$3,$4,$5,$6,$7,$8)`, m.KeygenID, m.Kind, m.From, m.To, m.SetIndex, m.Payload, m.Signature, now)
+		_, err := tx.Exec(ctx, `INSERT INTO shared_dkg_messages (keygen_id, kind, from_party, to_party, set_index, attempt, payload, signature, created_at)
+			VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)`, m.KeygenID, m.Kind, m.From, m.To, m.SetIndex, m.Attempt, nonNilBytes(m.Payload), m.Signature, now)
 		return mapConflict(err)
 	})
 }
 
 func (r *sharedRepo) ListDkgMessages(ctx context.Context, keygenID uuid.UUID, kind string, to int) ([]*store.DkgMessage, error) {
-	rows, err := r.pool.Query(ctx, `SELECT keygen_id, kind, from_party, to_party, set_index, payload, signature, created_at
+	rows, err := r.pool.Query(ctx, `SELECT keygen_id, kind, from_party, to_party, set_index, attempt, payload, signature, created_at
 		FROM shared_dkg_messages WHERE keygen_id=$1 AND kind=$2 AND ($3 < 0 OR to_party=$3)
-		ORDER BY set_index, from_party, to_party`, keygenID, kind, to)
+		ORDER BY set_index, attempt, from_party, to_party`, keygenID, kind, to)
 	if err != nil {
 		return nil, err
 	}
@@ -342,7 +342,7 @@ func (r *sharedRepo) ListDkgMessages(ctx context.Context, keygenID uuid.UUID, ki
 	var out []*store.DkgMessage
 	for rows.Next() {
 		var m store.DkgMessage
-		if err := rows.Scan(&m.KeygenID, &m.Kind, &m.From, &m.To, &m.SetIndex, &m.Payload, &m.Signature, &m.CreatedAt); err != nil {
+		if err := rows.Scan(&m.KeygenID, &m.Kind, &m.From, &m.To, &m.SetIndex, &m.Attempt, &m.Payload, &m.Signature, &m.CreatedAt); err != nil {
 			return nil, err
 		}
 		out = append(out, &m)
@@ -382,4 +382,12 @@ func (r *sharedRepo) CompleteDkg(ctx context.Context, keygenID uuid.UUID, finger
 		return nil, err
 	}
 	return out, nil
+}
+
+// nonNilBytes stores an empty payload as ” rather than NULL.
+func nonNilBytes(b []byte) []byte {
+	if b == nil {
+		return []byte{}
+	}
+	return b
 }

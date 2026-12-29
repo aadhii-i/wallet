@@ -290,7 +290,7 @@ export interface VaultOps {
     res: { fingerprint: string; trialPublicKey: string; incomingDigest: string };
   };
   qdDkgTrialRound: {
-    req: { c: DkgFacts; fingerprint: string; setIndex: number; act: number[]; round: 1 | 2 | 3; inputs: string[] };
+    req: { c: DkgFacts; fingerprint: string; setIndex: number; attempt: number; act: number[]; round: 1 | 2 | 3; inputs: string[] };
     res: { payload: string };
   };
   qdDkgFinish: { req: { c: DkgFacts; participantId: string; fingerprint: string }; res: { incomingDigest: string } };

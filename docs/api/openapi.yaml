@@ -1862,8 +1862,13 @@ paths:
         covering T-subset `setIndex` this party belongs to. When the last trial round arrives, the server combines
         and verifies every trial signature; on success the ceremony moves to `awaiting_provisioning` and each party
         acknowledges as usual. Retrying an identical message is accepted.
+        Trial messages carry the set's current `attempt` (see `dkg.trialAttempts`). A party that lost its round
+        state (page reload) sends `trial_restart` (no payload) for the current attempt of an unfinished set; the set
+        then signs again under attempt+1 with a fresh sid. A set may be restarted at most 7 times; beyond that the
+        ceremony fails with `trial_attempts_exhausted`.
         Errors: KEYGEN_WRONG_MODE, KEYGEN_NOT_OPEN, DKG_NOT_READY, DKG_DUPLICATE, DKG_COMMITMENT_MISMATCH,
-        KEYGEN_INCOMPLETE, SIGNATURE_INVALID, NOT_SELECTED_SIGNER, DKG_FAILED.
+        KEYGEN_INCOMPLETE, SIGNATURE_INVALID, NOT_SELECTED_SIGNER, DKG_FAILED, DKG_TRIAL_RESTARTED (a trial message
+        for an abandoned attempt), DKG_TRIAL_ATTEMPTS_EXHAUSTED.
       security: [{ cookieAuth: [] }, { bearerAuth: [] }]
       requestBody:
         required: true
@@ -1874,9 +1879,10 @@ paths:
               additionalProperties: false
               required: [kind, payload]
               properties:
-                kind: { type: string, enum: [commit_r, reveal_r, envelope, commit_t, reveal_t, combined, trial1, trial2, trial3] }
+                kind: { type: string, enum: [commit_r, reveal_r, envelope, commit_t, reveal_t, combined, trial1, trial2, trial3, trial_restart] }
                 to: { type: integer, minimum: 0, maximum: 64, description: "Recipient party (kind envelope only)." }
-                setIndex: { type: integer, minimum: 0, description: "Trial set (kinds trial1..3 only)." }
+                setIndex: { type: integer, minimum: 0, description: "Trial set (kinds trial1..3 and trial_restart only)." }
+                attempt: { type: integer, minimum: 0, maximum: 15, description: "The trial set's current attempt (kinds trial1..3 and trial_restart only)." }
                 payload: { type: string, description: base64url }
                 signature: { type: string, description: "Device signature, base64url (kind combined only)." }
       responses:
@@ -1913,6 +1919,7 @@ paths:
                         from: { type: integer }
                         to: { type: integer }
                         setIndex: { type: integer }
+                        attempt: { type: integer }
                         payload: { type: string, description: base64url }
         "403": { $ref: "#/components/responses/Problem" }
         "409": { $ref: "#/components/responses/Problem" }
@@ -2453,6 +2460,7 @@ components:
                 phase: { type: string, enum: [keys, commit_r, reveal_r, contribute, reveal_t, combine, trial, done] }
                 counts: { type: object, additionalProperties: { type: integer } }
                 trialSets: { type: array, items: { type: array, items: { type: integer } } }
+                trialAttempts: { type: array, items: { type: integer }, description: "Current attempt of each trial set (above 0 after a restart)." }
     SharedWallet:
       type: object
       properties:

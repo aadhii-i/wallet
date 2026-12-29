@@ -59,6 +59,7 @@ export const PROPOSAL_NETWORKS: readonly { chainId: number; name: string }[] = [
 const networkName = (chainId: number) => PROPOSAL_NETWORKS.find((n) => n.chainId === chainId)?.name ?? `Chain ${chainId}`;
 
 const CODE_MESSAGES: Record<string, string> = {
+  DKG_TRIAL_ATTEMPTS_EXHAUSTED: 'The test signatures were restarted too many times (devices kept losing their state). The key generation failed; the owner can start it again.',
   DUPLICATE_VOTE: 'You have already voted on this proposal.',
   PROPOSAL_CLOSED: 'This proposal is no longer open for voting.',
   NOT_ELIGIBLE: 'You are not in this proposal’s participant snapshot.',
@@ -1905,6 +1906,11 @@ function KeySetup({ wallet }: { wallet: SharedWallet }) {
                 Step: <strong>{DKG_PHASE[kg.dkg?.phase ?? 'keys'] ?? kg.dkg?.phase}</strong>
                 {dkgNote && <span className="text-subtle"> · this device: {dkgNote}</span>}
               </p>
+              {kg.dkg?.phase === 'trial' && (kg.dkg.trialAttempts ?? []).some((a) => a > 0) && (
+                <p className="mt-1 text-xs text-subtle">
+                  A device reloaded during the test signature, so that part restarted with a fresh session. Nothing is lost.
+                </p>
+              )}
               {mine && passwordGate}
               {mine && !joined && !storeLocked && (
                 <>

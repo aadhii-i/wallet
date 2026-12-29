@@ -83,7 +83,7 @@ func (s *sharedStore) PutDkgMessage(_ context.Context, m *store.DkgMessage, now 
 		return store.ErrKeygenClosed
 	}
 	for _, o := range s.dkgMessages[m.KeygenID] {
-		if o.Kind == m.Kind && o.From == m.From && o.To == m.To && o.SetIndex == m.SetIndex {
+		if o.Kind == m.Kind && o.From == m.From && o.To == m.To && o.SetIndex == m.SetIndex && o.Attempt == m.Attempt {
 			return store.ErrConflict
 		}
 	}
@@ -106,6 +106,9 @@ func (s *sharedStore) ListDkgMessages(_ context.Context, keygenID uuid.UUID, kin
 		a, b := out[i], out[j]
 		if a.SetIndex != b.SetIndex {
 			return a.SetIndex < b.SetIndex
+		}
+		if a.Attempt != b.Attempt {
+			return a.Attempt < b.Attempt
 		}
 		if a.From != b.From {
 			return a.From < b.From
