@@ -17,6 +17,6 @@ export const vaultDkgOps: DkgPartyOps = {
   round3: (c, commitsR, rs, recipientKeys) => vault.call('qdDkgRound3', { c, commitsR, rs, recipientKeys }),
   revealT: (c) => vault.call('qdDkgRevealT', { c }),
   combine: (c, commitsT, ts, incoming) => vault.call('qdDkgCombine', { c, commitsT, ts, incoming }),
-  trialRound: (c, fingerprint, setIndex, act, round, inputs) => vault.call('qdDkgTrialRound', { c, fingerprint, setIndex, act, round, inputs }),
+  trialRound: (c, fingerprint, setIndex, attempt, act, round, inputs) => vault.call('qdDkgTrialRound', { c, fingerprint, setIndex, attempt, act, round, inputs }),
   finish: (c, participantId, fingerprint) => vault.call('qdDkgFinish', { c, participantId, fingerprint }),
 };

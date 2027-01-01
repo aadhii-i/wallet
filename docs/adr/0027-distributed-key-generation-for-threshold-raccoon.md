@@ -136,9 +136,22 @@ balances it refuses). The old key stays the wallet's key until every member
 acknowledged the new one; open payment requests are then superseded. Shared
 accounts only send ETH, so ETH is the only asset checked.
 
-**Limits:** every member must keep the page open until the ceremony finishes;
-a reload during the trial loses the in-memory trial state and the ceremony
-must be restarted (no secret is reused: each trial sid is burned).
+**Reload during the trial (2026-12-29).** Trial round state lives only in
+worker memory and is never stored or reused. A device that reloads loses it,
+so it asks the server to restart that trial set (`trial_restart`). The set then
+signs again under the next attempt, with sid
+`SHA3-256("QD-dkg-trial-sid|" ‖ keygenId ‖ "|" ‖ set ‖ "|" ‖ attempt)` (attempt
+0 keeps the original form). Messages of an abandoned attempt are ignored and
+refused. A restart is allowed only for the current attempt of a set whose last
+round is not complete; after 7 restarts of one set the ceremony fails with
+`trial_attempts_exhausted`. Restarting is safe: each attempt uses fresh
+randomness under a new sid, and each sid's round 1 runs at most once on a
+device (sids are burned), so no round state is ever used twice. Migration 00022
+adds the `attempt` column.
+
+**Limits:** every member must keep the page open until the ceremony finishes.
+A reload before the trial step resumes from the sealed DKG state; a reload
+during the trial restarts the affected sets as above.
 
 ## Rejected alternatives
 

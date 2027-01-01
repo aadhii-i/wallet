@@ -131,6 +131,10 @@ func writeErr(w http.ResponseWriter, r *http.Request, err error) {
 		httpx.Conflict(w, r, "DKG_NOT_READY", err.Error())
 	case errors.Is(err, ErrDkgDuplicate):
 		httpx.Conflict(w, r, "DKG_DUPLICATE", err.Error())
+	case errors.Is(err, ErrDkgStaleAttempt):
+		httpx.Conflict(w, r, "DKG_TRIAL_RESTARTED", err.Error())
+	case errors.Is(err, ErrDkgTrialAttempts):
+		httpx.Conflict(w, r, "DKG_TRIAL_ATTEMPTS_EXHAUSTED", err.Error())
 	case errors.Is(err, ErrDkgCommitment):
 		httpx.BadRequest(w, r, "DKG_COMMITMENT_MISMATCH", err.Error())
 	case errors.Is(err, ErrDkgDisagreement):

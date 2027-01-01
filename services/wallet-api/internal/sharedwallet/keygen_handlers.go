@@ -285,7 +285,7 @@ func (h *Handlers) failKeygen(w http.ResponseWriter, r *http.Request) {
 }
 
 func dkgMessageJSON(m *store.DkgMessage) map[string]any {
-	return map[string]any{"kind": m.Kind, "from": m.From, "to": m.To, "setIndex": m.SetIndex, "payload": b64.EncodeToString(m.Payload)}
+	return map[string]any{"kind": m.Kind, "from": m.From, "to": m.To, "setIndex": m.SetIndex, "attempt": m.Attempt, "payload": b64.EncodeToString(m.Payload)}
 }
 
 func (h *Handlers) submitDkg(w http.ResponseWriter, r *http.Request) {
@@ -297,6 +297,7 @@ func (h *Handlers) submitDkg(w http.ResponseWriter, r *http.Request) {
 		Kind      string `json:"kind"`
 		To        int    `json:"to"`
 		SetIndex  int    `json:"setIndex"`
+		Attempt   int    `json:"attempt"`
 		Payload   string `json:"payload"`
 		Signature string `json:"signature"`
 	}
@@ -309,7 +310,7 @@ func (h *Handlers) submitDkg(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	v, err := h.svc.SubmitDkg(r.Context(), auth.FromContext(r.Context()), wid, kid, DkgSubmission{
-		Kind: req.Kind, To: req.To, SetIndex: req.SetIndex, Payload: payload, Signature: req.Signature,
+		Kind: req.Kind, To: req.To, SetIndex: req.SetIndex, Attempt: req.Attempt, Payload: payload, Signature: req.Signature,
 	})
 	if err != nil {
 		writeErr(w, r, err)

@@ -14,13 +14,15 @@
  */
 import { fromB64url, sha256Hex, toB64url, keygenAckMessage, type KeyGeneration } from './shared-keygen';
 
-export type DkgKind = 'commit_r' | 'reveal_r' | 'commit_t' | 'reveal_t' | 'envelope' | 'combined' | 'trial1' | 'trial2' | 'trial3';
+export type DkgKind = 'commit_r' | 'reveal_r' | 'commit_t' | 'reveal_t' | 'envelope' | 'combined' | 'trial1' | 'trial2' | 'trial3' | 'trial_restart';
 export type DkgPhase = 'keys' | 'commit_r' | 'reveal_r' | 'contribute' | 'reveal_t' | 'combine' | 'trial' | 'done';
 
 export interface DkgProgress {
   phase: DkgPhase;
   counts: Partial<Record<DkgKind, number>>;
   trialSets: number[][];
+  /** Each trial set's current attempt: above 0 after a device lost its round state and the set restarted. */
+  trialAttempts?: number[];
 }
 
 export interface DkgMessage {
@@ -28,6 +30,8 @@ export interface DkgMessage {
   from: number;
   to: number;
   setIndex: number;
+  /** Trial kinds: the attempt of the set this message belongs to. */
+  attempt?: number;
   /** base64url */
   payload: string;
 }
@@ -51,8 +55,13 @@ export interface DkgPartyOps {
   revealT(c: DkgCeremonyFacts): Promise<{ t: string }>;
   /** Also returns the digest of the incoming envelopes (dkgIncomingDigestHex), kept in the sealed state. */
   combine(c: DkgCeremonyFacts, commitsT: string[], ts: string[], incoming: { from: number; enc: string; ct: string }[]): Promise<{ fingerprint: string; trialPublicKey: string; incomingDigest: string }>;
-  /** One trial signing round (R5) for set `setIndex`; inputs are the previous round's payloads in act order. */
-  trialRound(c: DkgCeremonyFacts, fingerprint: string, setIndex: number, act: number[], round: 1 | 2 | 3, inputs: string[]): Promise<{ payload: string }>;
+  /**
+   * One trial signing round (R5) for attempt `attempt` of set `setIndex`;
+   * inputs are the previous round's payloads in act order. Throws an error
+   * with code SIGNER_STATE_LOST when this device no longer holds the round
+   * state (a reload): the driver then restarts the set under a new attempt.
+   */
+  trialRound(c: DkgCeremonyFacts, fingerprint: string, setIndex: number, attempt: number, act: number[], round: 1 | 2 | 3, inputs: string[]): Promise<{ payload: string }>;
   /**
    * After the server verified the trial: check the fingerprint, move the share
    * into the share store and drop the ceremony state. Returns the incoming
@@ -119,7 +128,7 @@ export interface DkgApi {
   currentKeyGeneration(walletId: string): Promise<KeyGeneration>;
   registerEncryptionKey(walletId: string, kg: KeyGeneration, publicKey: Uint8Array): Promise<KeyGeneration>;
   dkgMessages(walletId: string, keygenId: string, kind: DkgKind): Promise<DkgMessage[]>;
-  dkgSubmit(walletId: string, keygenId: string, m: { kind: DkgKind; to?: number; setIndex?: number; payload: Uint8Array; signature?: string }): Promise<KeyGeneration>;
+  dkgSubmit(walletId: string, keygenId: string, m: { kind: DkgKind; to?: number; setIndex?: number; attempt?: number; payload: Uint8Array; signature?: string }): Promise<KeyGeneration>;
   dkgSubmitCombined(walletId: string, kg: KeyGeneration, fingerprint: string, trialPublicKey: Uint8Array, incomingDigest: string): Promise<KeyGeneration>;
   acknowledgeDkgShare(walletId: string, kg: KeyGeneration, fingerprint: string, incomingDigest: string): Promise<KeyGeneration>;
 }
@@ -219,27 +228,48 @@ export async function dkgStep(api: DkgApi, ops: DkgPartyOps, walletId: string): 
   if (new Set(combined.map((m) => m.payload)).size !== 1) return { state: 'failed', reason: 'parties computed different keys' };
   const fingerprint = toHex(fromB64url(combined[0]!.payload).subarray(0, 32));
 
-  // R5: trial signing by every covering set this party belongs to.
+  // R5: trial signing by every covering set this party belongs to, each
+  // under its current attempt (a set restarts when a device lost its state).
   const sets = kg.dkg?.trialSets ?? [];
+  const attempts = kg.dkg?.trialAttempts ?? [];
   const rounds = await Promise.all((['trial1', 'trial2', 'trial3'] as const).map((k) => api.dkgMessages(walletId, kg.id, k)));
   let pending = 0;
   for (const [si, act] of sets.entries()) {
     if (!act.includes(i)) continue;
+    const attempt = attempts[si] ?? 0;
+    const ofSet = (ms: DkgMessage[]) => ms.filter((m) => m.setIndex === si && (m.attempt ?? 0) === attempt);
     for (const r of [1, 2, 3] as const) {
-      const msgs = rounds[r - 1]!.filter((m) => m.setIndex === si);
-      if (msgs.some((m) => m.from === i)) continue;
-      const prev = r === 1 ? [] : rounds[r - 2]!.filter((m) => m.setIndex === si);
+      if (ofSet(rounds[r - 1]!).some((m) => m.from === i)) continue;
+      const prev = r === 1 ? [] : ofSet(rounds[r - 2]!);
       if (r > 1 && prev.length < act.length) {
         pending++;
         break;
       }
       const inputs = r === 1 ? [] : act.map((p) => prev.find((m) => m.from === p)!.payload);
-      const { payload } = await ops.trialRound(c, fingerprint, si, act, r, inputs);
-      await api.dkgSubmit(walletId, kg.id, { kind: `trial${r}` as DkgKind, setIndex: si, payload: fromB64url(payload) });
+      let payload: string;
+      try {
+        ({ payload } = await ops.trialRound(c, fingerprint, si, attempt, act, r, inputs));
+      } catch (e) {
+        if ((e as { code?: string }).code !== 'SIGNER_STATE_LOST') throw e;
+        // This device's round state is gone (reload): abandon the attempt so
+        // the set signs again under a fresh session id. Round state is never reused.
+        await submitTrial(api, walletId, kg.id, { kind: 'trial_restart', setIndex: si, attempt, payload: new Uint8Array(0) });
+        return { state: 'acted', action: `restarted trial signature set ${si + 1}` };
+      }
+      await submitTrial(api, walletId, kg.id, { kind: `trial${r}` as DkgKind, setIndex: si, attempt, payload: fromB64url(payload) });
       return { state: 'acted', action: `trial signature set ${si + 1}, round ${r}` };
     }
   }
   return { state: 'waiting', phase: 'trial', waitingFor: pending };
+}
+
+/** A trial message for an attempt another party just restarted is obsolete; the next step uses the new attempt. */
+async function submitTrial(api: DkgApi, walletId: string, keygenId: string, m: Parameters<DkgApi['dkgSubmit']>[2]) {
+  try {
+    await api.dkgSubmit(walletId, keygenId, m);
+  } catch (e) {
+    if ((e as { code?: string }).code !== 'DKG_TRIAL_RESTARTED') throw e;
+  }
 }
 
 const toHex = (b: Uint8Array) => Array.from(b, (x) => x.toString(16).padStart(2, '0')).join('');

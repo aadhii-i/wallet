@@ -18,6 +18,7 @@ describe('DKG vectors (shared with Go)', () => {
     const zeroT = Array.from({ length: 5 }, () => new Array(512).fill(0)) as unknown as PolyVec;
     expect(hex(commitT(2, zeroT))).toBe('7b8879654017290a2776b781ab16f3e040e11a33fbfed2da14fd229846857d39');
     expect(hex(dkgTrialSid(KEYGEN, 1))).toBe('a2500d2978b188e4594c46f01bfe016d7656654643ba4d9802f7773a0dca7677');
+    expect(hex(dkgTrialSid(KEYGEN, 1, 2))).toBe('42e322d36ce92d091b506acc7a5877a4939377f9585d8cbb3a9766d04adbf284');
     expect(hex(dkgTrialMessage(KEYGEN, 'ab'.repeat(32)))).toBe('85b13479d7d396b03b1b18107bf27dfcff1af6ba3db833efd4496cad444f863d');
   });
 

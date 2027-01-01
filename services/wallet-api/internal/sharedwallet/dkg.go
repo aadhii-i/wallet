@@ -45,6 +45,10 @@ var (
 	ErrDkgDuplicate    = errors.New("sharedwallet: this DKG message was already submitted with different content")
 	ErrDkgCommitment   = errors.New("sharedwallet: revealed value does not match its commitment")
 	ErrDkgDisagreement = errors.New("sharedwallet: parties computed different keys; the key generation failed")
+	// ErrDkgStaleAttempt: the trial set was restarted; sign under its current attempt.
+	ErrDkgStaleAttempt = errors.New("sharedwallet: this trial attempt was restarted; continue with the current attempt")
+	// ErrDkgTrialAttempts: a trial set was restarted too often; the key generation failed.
+	ErrDkgTrialAttempts = errors.New("sharedwallet: a trial signing set was restarted too often; the key generation failed")
 )
 
 const (
@@ -107,8 +111,13 @@ func DkgCommitT(index int, t []byte) []byte {
 }
 
 // DkgTrialSID / DkgTrialMessage mirror wallet-core dkgTrialSid / dkgTrialMessage.
-func DkgTrialSID(keygenID uuid.UUID, setIndex int) []byte {
-	return sha3Sum([]byte("QD-dkg-trial-sid|"), []byte(keygenID.String()), []byte("|"+strconv.Itoa(setIndex)))
+// Attempt 0 keeps the original form; a restarted set signs under a fresh sid.
+func DkgTrialSID(keygenID uuid.UUID, setIndex, attempt int) []byte {
+	suffix := "|" + strconv.Itoa(setIndex)
+	if attempt != 0 {
+		suffix += "|" + strconv.Itoa(attempt)
+	}
+	return sha3Sum([]byte("QD-dkg-trial-sid|"), []byte(keygenID.String()), []byte(suffix))
 }
 
 func DkgTrialMessage(keygenID uuid.UUID, fingerprintHex string) []byte {
@@ -143,6 +152,8 @@ type DkgProgress struct {
 	Phase  string         `json:"phase"`
 	Counts map[string]int `json:"counts"`
 	Sets   [][]int        `json:"trialSets"`
+	// Attempts is each trial set's current attempt (0 unless a device lost its round state).
+	Attempts []int `json:"trialAttempts"`
 }
 
 func (s *Service) dkgProgress(ctx context.Context, kg *store.KeyGeneration) (*DkgProgress, error) {
@@ -158,7 +169,12 @@ func (s *Service) dkgProgress(ctx context.Context, kg *store.KeyGeneration) (*Dk
 		counts[k] = len(ms)
 	}
 	n := kg.Parties
-	p := &DkgProgress{Counts: counts, Sets: CoveringActiveSets(kg.Threshold, kg.Parties)}
+	sets := CoveringActiveSets(kg.Threshold, kg.Parties)
+	restarts, err := s.dkgList(ctx, kg.ID, store.DkgTrialRestart)
+	if err != nil {
+		return nil, err
+	}
+	p := &DkgProgress{Counts: counts, Sets: sets, Attempts: trialAttempts(restarts, len(sets))}
 	switch {
 	case kg.Status == store.KeygenCollectingKeys:
 		p.Phase = "keys"
@@ -198,10 +214,11 @@ func (s *Service) dkgList(ctx context.Context, keygenID uuid.UUID, kind string) 
 	return s.store.SharedWallets().ListDkgMessages(ctx, keygenID, kind, -1)
 }
 
-func countSet(ms []*store.DkgMessage, set int) int {
+// countSet counts the messages of one trial set's attempt.
+func countSet(ms []*store.DkgMessage, set, attempt int) int {
 	c := 0
 	for _, m := range ms {
-		if m.SetIndex == set {
+		if m.SetIndex == set && m.Attempt == attempt {
 			c++
 		}
 	}
@@ -209,12 +226,28 @@ func countSet(ms []*store.DkgMessage, set int) int {
 }
 
 func findMsg(ms []*store.DkgMessage, from, to, set int) *store.DkgMessage {
+	return findMsgAt(ms, from, to, set, 0)
+}
+
+func findMsgAt(ms []*store.DkgMessage, from, to, set, attempt int) *store.DkgMessage {
 	for _, m := range ms {
-		if m.From == from && m.To == to && m.SetIndex == set {
+		if m.From == from && m.To == to && m.SetIndex == set && m.Attempt == attempt {
 			return m
 		}
 	}
 	return nil
+}
+
+// trialAttempts gives each trial set's current attempt: one past the highest
+// abandoned attempt, or 0.
+func trialAttempts(restarts []*store.DkgMessage, sets int) []int {
+	a := make([]int, sets)
+	for _, m := range restarts {
+		if m.SetIndex >= 0 && m.SetIndex < sets && m.Attempt+1 > a[m.SetIndex] {
+			a[m.SetIndex] = m.Attempt + 1
+		}
+	}
+	return a
 }
 
 func inSet(set []int, i int) bool {
@@ -235,7 +268,7 @@ func (s *Service) DkgMessages(ctx context.Context, p *auth.Principal, walletID, 
 	switch kind {
 	case store.DkgEnvelope:
 		return s.store.SharedWallets().ListDkgMessages(ctx, keygenID, kind, v.Me.PartyIndex)
-	case store.DkgCommitR, store.DkgRevealR, store.DkgCommitT, store.DkgRevealT, store.DkgCombined, store.DkgTrial1, store.DkgTrial2, store.DkgTrial3:
+	case store.DkgCommitR, store.DkgRevealR, store.DkgCommitT, store.DkgRevealT, store.DkgCombined, store.DkgTrial1, store.DkgTrial2, store.DkgTrial3, store.DkgTrialRestart:
 		return s.dkgList(ctx, keygenID, kind)
 	}
 	return nil, fmt.Errorf("%w: unknown DKG message kind", ErrInvalid)
@@ -246,6 +279,7 @@ type DkgSubmission struct {
 	Kind      string
 	To        int
 	SetIndex  int
+	Attempt   int // trial kinds: the set's attempt this message belongs to
 	Payload   []byte
 	Signature string // device signature (kind combined only)
 }
@@ -357,13 +391,24 @@ func (s *Service) SubmitDkg(ctx context.Context, p *auth.Principal, walletID, ke
 			return nil, err
 		}
 		msg.Signature = sig
-	case store.DkgTrial1, store.DkgTrial2, store.DkgTrial3:
+	case store.DkgTrial1, store.DkgTrial2, store.DkgTrial3, store.DkgTrialRestart:
 		sets := CoveringActiveSets(kg.Threshold, n)
 		if sub.SetIndex < 0 || sub.SetIndex >= len(sets) || !inSet(sets[sub.SetIndex], i) {
 			return nil, ErrNotSigner
 		}
 		set := sets[sub.SetIndex]
-		msg.SetIndex = sub.SetIndex
+		msg.SetIndex, msg.Attempt = sub.SetIndex, sub.Attempt
+		restarts, err := s.dkgList(ctx, keygenID, store.DkgTrialRestart)
+		if err != nil {
+			return nil, err
+		}
+		current := trialAttempts(restarts, len(sets))[sub.SetIndex]
+		if sub.Kind == store.DkgTrialRestart && sub.Attempt == current-1 && findMsgAt(restarts, i, 0, sub.SetIndex, sub.Attempt) != nil {
+			return s.reload(ctx, keygenID, me) // a retry of this party's own restart
+		}
+		if sub.Attempt != current {
+			return nil, ErrDkgStaleAttempt
+		}
 		combined, err := s.dkgList(ctx, keygenID, store.DkgCombined)
 		if err != nil {
 			return nil, err
@@ -376,6 +421,25 @@ func (s *Service) SubmitDkg(ctx context.Context, p *auth.Principal, walletID, ke
 				s.failDkg(ctx, p, kg, store.KeygenFailVerification, "parties disagree on the combined key")
 				return nil, ErrDkgDisagreement
 			}
+		}
+		if sub.Kind == store.DkgTrialRestart {
+			if len(sub.Payload) != 0 {
+				return nil, bad("a trial restart carries no payload")
+			}
+			// Only an unfinished attempt can be abandoned.
+			r3s, err := s.dkgList(ctx, keygenID, store.DkgTrial3)
+			if err != nil {
+				return nil, err
+			}
+			if countSet(r3s, sub.SetIndex, current) >= len(set) {
+				return nil, ErrDkgOutOfOrder
+			}
+			if current+1 >= store.MaxDkgTrialAttempts {
+				s.failDkg(ctx, p, kg, store.KeygenFailTrialAttempts, fmt.Sprintf("trial set %d restarted %d times", sub.SetIndex, current+1))
+				return nil, ErrDkgTrialAttempts
+			}
+			msg.Payload = []byte{}
+			break
 		}
 		var prev string
 		var decodeErr error
@@ -397,7 +461,7 @@ func (s *Service) SubmitDkg(ctx context.Context, p *auth.Principal, walletID, ke
 			if err != nil {
 				return nil, err
 			}
-			if countSet(ms, sub.SetIndex) < len(set) {
+			if countSet(ms, sub.SetIndex, sub.Attempt) < len(set) {
 				return nil, ErrDkgOutOfOrder
 			}
 		}
@@ -414,13 +478,18 @@ func (s *Service) SubmitDkg(ctx context.Context, p *auth.Principal, walletID, ke
 		if lerr != nil {
 			return nil, lerr
 		}
-		if old := findMsg(prev, msg.From, msg.To, msg.SetIndex); old == nil || !bytes.Equal(old.Payload, msg.Payload) {
+		if old := findMsgAt(prev, msg.From, msg.To, msg.SetIndex, msg.Attempt); old == nil || !bytes.Equal(old.Payload, msg.Payload) {
 			return nil, ErrDkgDuplicate
 		}
 	}
 	if sub.Kind == store.DkgCombined {
 		s.record(ctx, p.UserID, "shared_wallet.keygen.dkg_combined", "shared_wallet", walletID.String(), map[string]any{
 			"keygen": keygenID.String(), "participant": me.ID.String(), "fingerprint": hex.EncodeToString(sub.Payload[:32]),
+		})
+	}
+	if sub.Kind == store.DkgTrialRestart {
+		s.record(ctx, p.UserID, "shared_wallet.keygen.dkg_trial_restarted", "shared_wallet", walletID.String(), map[string]any{
+			"keygen": keygenID.String(), "participant": me.ID.String(), "set": sub.SetIndex, "attempt": sub.Attempt + 1,
 		})
 	}
 	if sub.Kind == store.DkgTrial3 {
@@ -442,12 +511,17 @@ func (s *Service) failDkg(ctx context.Context, p *auth.Principal, kg *store.KeyG
 // in, then hands the ceremony to the ordinary acknowledgement step.
 func (s *Service) finishDkgIfReady(ctx context.Context, p *auth.Principal, kg *store.KeyGeneration) error {
 	sets := CoveringActiveSets(kg.Threshold, kg.Parties)
+	restarts, err := s.dkgList(ctx, kg.ID, store.DkgTrialRestart)
+	if err != nil {
+		return err
+	}
+	attempts := trialAttempts(restarts, len(sets))
 	r3s, err := s.dkgList(ctx, kg.ID, store.DkgTrial3)
 	if err != nil {
 		return err
 	}
 	for si, set := range sets {
-		if countSet(r3s, si) < len(set) {
+		if countSet(r3s, si, attempts[si]) < len(set) {
 			return nil // not yet
 		}
 	}
@@ -471,13 +545,14 @@ func (s *Service) finishDkgIfReady(ctx context.Context, p *auth.Principal, kg *s
 	fpHex := hex.EncodeToString(fp)
 	for si, set := range sets {
 		req := &qdraccoon.Request{Act: set, DerivationIndex: dkgTrialDerivationIndex}
-		copy(req.SID[:], DkgTrialSID(kg.ID, si))
+		at := attempts[si]
+		copy(req.SID[:], DkgTrialSID(kg.ID, si, at))
 		copy(req.Msg[:], DkgTrialMessage(kg.ID, fpHex))
 		var r1 []*qdraccoon.Round1
 		var r2 []*qdraccoon.Round2
 		var r3 []qdraccoon.PolyVec
 		for _, from := range set {
-			a, b, c := findMsg(r1s, from, 0, si), findMsg(r2s, from, 0, si), findMsg(r3s, from, 0, si)
+			a, b, c := findMsgAt(r1s, from, 0, si, at), findMsgAt(r2s, from, 0, si, at), findMsgAt(r3s, from, 0, si, at)
 			if a == nil || b == nil || c == nil {
 				return nil
 			}

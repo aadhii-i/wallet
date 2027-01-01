@@ -57,8 +57,19 @@ interface Device {
 }
 
 /** What the key worker does, in-process: secrets only ever in this device's sealed store or memory. */
-function partyOps(shares: QdShareStore, tamper?: { corruptEnvelopeTo?: number; corruptTrial?: boolean }): DkgPartyOps {
-  const trial = new Map<number, QdParty>();
+interface Tamper {
+  corruptEnvelopeTo?: number;
+  corruptTrial?: boolean;
+  /** Drop the in-memory trial state before round 2 this many times (a page reload). */
+  loseTrialState?: number;
+}
+
+const stateLost = () => Object.assign(new Error('trial state lost'), { code: 'SIGNER_STATE_LOST' });
+
+function partyOps(shares: QdShareStore, tamper?: Tamper): DkgPartyOps {
+  const trial = new Map<string, QdParty>();
+  const usedSids = new Set<string>();
+  let lose = tamper?.loseTrialState ?? 0;
   const state = async (c: DkgCeremony) => {
     const s = await shares.dkgState(c.keygenId);
     if (!s) throw new Error('no DKG state');
@@ -102,18 +113,27 @@ function partyOps(shares: QdShareStore, tamper?: { corruptEnvelopeTo?: number; c
       await shares.putDkgState(c.walletId, c.keygenId, out.state);
       return { fingerprint: out.fingerprint, trialPublicKey: out.trialPublicKey, incomingDigest: out.incomingDigest };
     },
-    async trialRound(c, fingerprint, setIndex, act, round, inputs) {
-      const sid = dkgTrialSid(c.keygenId, setIndex);
+    async trialRound(c, fingerprint, setIndex, attempt, act, round, inputs) {
+      const sid = dkgTrialSid(c.keygenId, setIndex, attempt);
       const msg = dkgTrialMessage(c.keygenId, fingerprint);
+      const key = `${setIndex}/${attempt}`;
       if (round === 1) {
+        // Like the key worker: a session id is used for round 1 at most once.
+        if (usedSids.has(bytesToHex(sid))) throw stateLost();
+        usedSids.add(bytesToHex(sid));
         const party = new QdParty(dkgShare(c, await state(c)));
-        trial.set(setIndex, party);
+        trial.set(key, party);
         return { payload: toB64url(encodeRound1(party.round1({ sid, act, derivationIndex: DKG_TRIAL_DERIVATION_INDEX, msg }))) };
       }
-      const party = trial.get(setIndex)!;
+      if (round === 2 && lose > 0) {
+        lose--;
+        trial.delete(key);
+      }
+      const party = trial.get(key);
+      if (!party) throw stateLost();
       const bytes = inputs.map(fromB64url);
       if (round === 2) return { payload: toB64url(encodeRound2(party.round2(sid, bytes.map((b, k) => decodeRound1(act[k]!, b))), act)) };
-      trial.delete(setIndex);
+      trial.delete(key);
       const z = encodeRound3(party.round3(sid, bytes.map((b, k) => decodeRound2(act[k]!, b, act))));
       if (tamper?.corruptTrial) z[0] = z[0]! ^ 1; // still a well-formed vector, but not this party's response
       return { payload: toB64url(z) };
@@ -135,7 +155,7 @@ function partyOps(shares: QdShareStore, tamper?: { corruptEnvelopeTo?: number; c
   };
 }
 
-async function newDevice(tamper?: { corruptEnvelopeTo?: number; corruptTrial?: boolean }): Promise<Device> {
+async function newDevice(tamper?: Tamper): Promise<Device> {
   let tokens: { accessToken: string; refreshToken: string } | null = null;
   const api = new ApiClient({
     baseUrl: API!, clientType: 'mobile', platform: 'android', expectedOrigin: 'app:qdwallet',
@@ -254,6 +274,40 @@ describe.skipIf(!API)('distributed key generation over HTTP (independent users, 
     expect(kg).toMatchObject({ status: 'failed', failureReason: 'share_verification_failed' });
     expect((await devices[0]!.api.sharedWallet(walletId)).key.status).toBe('failed');
   }, 120_000);
+
+  it('a device that loses its trial state (reload) restarts the set under a fresh session; the key still activates', async () => {
+    const devices = [await newDevice(), await newDevice({ loseTrialState: 2 }), await newDevice()];
+    const walletId = await walletOf(devices);
+    const kg = await devices[0]!.api.startKeyGeneration(walletId, 'dkg');
+    await run(devices, walletId);
+    const w = await devices[0]!.api.sharedWallet(walletId);
+    expect(w.key.status).toBe('initialized');
+    expect(w.key.keyGenerationId).toBe(kg.id);
+    // Two restarts by party 2, each abandoning the attempt it was in.
+    const restarts = await devices[0]!.api.dkgMessages(walletId, kg.id, 'trial_restart');
+    expect(restarts).toHaveLength(2);
+    expect(restarts.every((m) => m.from === 2)).toBe(true);
+    const done = await devices[0]!.api.currentKeyGeneration(walletId);
+    expect((done.dkg?.trialAttempts ?? []).reduce((a, b) => a + b, 0)).toBe(2);
+    // The key works: any two members sign with it.
+    const keys = await Promise.all(devices.map(async (d) => decodeKeyShare(await d.shares.shareBytes(walletId))));
+    const msg = crypto.getRandomValues(new Uint8Array(32));
+    const parties = [1, 3].map((i) => new QdParty(keys[i - 1]!));
+    const sig = signLocally(parties, { sid: crypto.getRandomValues(new Uint8Array(32)), act: [1, 3], derivationIndex: 0, msg });
+    expect(verify(parties[0]!.publicKey(0), msg, sig)).toBe(true);
+  }, 300_000);
+
+  it('trial messages for an abandoned attempt are refused, and endless restarts fail the ceremony', async () => {
+    const devices = [await newDevice(), await newDevice({ loseTrialState: 1000 })];
+    const walletId = await walletOf(devices);
+    const kg = await devices[0]!.api.startKeyGeneration(walletId, 'dkg');
+    await expect(run(devices, walletId)).rejects.toSatisfy((e: unknown) => e instanceof ApiError && e.code === 'DKG_TRIAL_ATTEMPTS_EXHAUSTED');
+    expect(await devices[0]!.api.currentKeyGeneration(walletId)).toMatchObject({ status: 'failed', failureReason: 'trial_attempts_exhausted' });
+    expect((await devices[0]!.api.sharedWallet(walletId)).key.status).toBe('failed');
+    // A restart is only possible for the set's current attempt.
+    expect(await code(devices[0]!.api.dkgSubmit(walletId, kg.id, { kind: 'trial_restart', setIndex: 0, attempt: 0, payload: new Uint8Array(0) })))
+      .toMatch(/DKG_TRIAL_RESTARTED|KEYGEN_NOT_OPEN/);
+  }, 300_000);
 
   it('replaces an active dealer-made key with a DKG key; the new key signs and each device holds only the new share', async () => {
     const devices = await Promise.all(Array.from({ length: 3 }, () => newDevice()));
