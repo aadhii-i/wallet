@@ -60,7 +60,7 @@ export function ChunkedAddress({ address, className = '' }: { address: string; c
   );
 }
 
-export function CopyButton({ value, label = 'Copy address', toastText = 'Address copied', className = '' }: { value: string; label?: string; toastText?: string; className?: string }) {
+export function CopyButton({ value, label = 'Copy address', toastText = 'Address copied', showLabel = false, className = '' }: { value: string; label?: string; toastText?: string; showLabel?: boolean; className?: string }) {
   const [copied, setCopied] = useState(false);
   return (
     <motion.button
@@ -69,7 +69,7 @@ export function CopyButton({ value, label = 'Copy address', toastText = 'Address
       title={label}
       whileTap={{ scale: 0.9 }}
       transition={t.instant}
-      className={`inline-flex h-8 w-8 items-center justify-center rounded-full text-muted hover:bg-surface-hover hover:text-ink ${className}`}
+      className={`inline-flex shrink-0 items-center justify-center rounded-full text-muted hover:bg-surface-hover hover:text-ink ${showLabel ? 'min-h-11 gap-2 px-4 text-sm font-semibold' : 'h-8 w-8'} ${className}`}
       onClick={async () => {
         try {
           await navigator.clipboard.writeText(value);
@@ -87,6 +87,7 @@ export function CopyButton({ value, label = 'Copy address', toastText = 'Address
           {copied ? <Check size={16} className="text-success" /> : <Copy size={16} />}
         </motion.span>
       </AnimatePresence>
+      {showLabel && <span aria-hidden="true">{copied ? 'Copied' : label}</span>}
     </motion.button>
   );
 }

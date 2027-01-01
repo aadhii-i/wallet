@@ -83,28 +83,13 @@ export function DashboardDemo({ enabled }: { enabled: boolean }) {
   };
   return (
     <section
-      className={styles.showcase}
-      aria-labelledby={`${id}-heading`}
+      className={styles.heroDemo}
+      aria-label="Interactive wallet preview"
       data-dashboard-demo
-      data-reveal
     >
-      <div className={styles.showcaseCopy} data-reveal-item>
-        <span className={styles.kicker}>Made for the way you wallet</span>
-        <h2 id={`${id}-heading`}>
-          Your own space.
-          <br />
-          Or a shared one.
-        </h2>
-        <p>
-          Move between your individual wallet and the wallets you manage
-          together. A familiar view, with the right approvals for each.
-        </p>
-        <span className={styles.demoNotice}>
-          Interactive illustration · All figures are examples.
-        </span>
-      </div>
       <div className={styles.dashboardPerspective}>
         <div className={styles.dashboard} data-dashboard-depth>
+          <h2 className={styles.demoHeading}>Wallet overview</h2>
           <LayoutGroup id={id}>
             <div
               role="tablist"
@@ -162,33 +147,6 @@ export function DashboardDemo({ enabled }: { enabled: boolean }) {
             <span className={styles.demoBalanceLabel}>
               Illustrative account balance
             </span>
-            <svg
-              className={styles.demoChart}
-              viewBox="0 0 420 105"
-              role="img"
-              aria-label="Illustrative activity curve, not live pricing"
-            >
-              <defs>
-                <linearGradient id={`${id}-area`} x1="0" y1="0" x2="0" y2="1">
-                  <stop stopColor="#99bda5" stopOpacity=".2" />
-                  <stop offset="1" stopColor="#99bda5" stopOpacity="0" />
-                </linearGradient>
-              </defs>
-              <path
-                d="M0 90 C35 90 25 60 70 65 S130 90 160 50 S215 75 250 38 S310 70 345 28 S390 42 420 12 L420 105 L0 105Z"
-                fill={`url(#${id}-area)`}
-              />
-              <motion.path
-                d="M0 90 C35 90 25 60 70 65 S130 90 160 50 S215 75 250 38 S310 70 345 28 S390 42 420 12"
-                fill="none"
-                stroke="#a5cbb4"
-                strokeWidth="2"
-                initial={enabled ? { pathLength: 0 } : false}
-                whileInView={{ pathLength: 1 }}
-                viewport={{ once: true }}
-                transition={{ duration: enabled ? 1.2 : 0 }}
-              />
-            </svg>
             <AnimatePresence mode="wait" initial={false}>
               <motion.ul
                 key={mode}

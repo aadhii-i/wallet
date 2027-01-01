@@ -177,3 +177,20 @@ textarea:focus-visible {
     border: none;
   }
 }
+
+.wallet-workspace {
+  background: radial-gradient(ellipse at 68% 0%, #58c99416, transparent 48%), var(--qd-bg);
+}
+
+.wallet-balance-card {
+  background-image: radial-gradient(ellipse at top right, #4fb48026, transparent 67%);
+}
+
+.chamelo-primary {
+  color: #10251a;
+  background: linear-gradient(108deg, #d5f98c, #78eda6 70%, #63dfbd);
+}
+
+.chamelo-primary:hover {
+  filter: brightness(0.94);
+}

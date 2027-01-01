@@ -403,3 +403,10 @@
     transition: none;
   }
 }
+
+.heroDemo { width: min(100%,420px); margin-inline: auto; min-width: 0; }
+.demoHeading { font-size: 18px; margin-bottom: 16px; }
+.heroDemo .demoAmount { font-family: var(--landing-display),sans-serif; }
+.heroDemo .demoBalanceLabel { font-family: var(--landing-mono),monospace; }
+[data-compact-motion='true'] .heroDemo { animation: wallet-float 5s ease-in-out infinite alternate; }
+@keyframes wallet-float { to { translate: 0 -4px; } }
