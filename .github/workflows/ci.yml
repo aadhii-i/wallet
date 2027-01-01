@@ -52,6 +52,55 @@ jobs:
           TEST_DATABASE_URL: postgres://qd:qd@localhost:5432/qd?sslmode=disable
       - run: go run golang.org/x/vuln/cmd/govulncheck@latest ./...
 
+  # The HTTP integration tests (packages/rpc/test/*.integration.test.ts) run
+  # real cryptography between independent users against a live wallet-api:
+  # shared wallets, dealer key generation, distributed key generation
+  # (ADR 0027) and threshold signing executed through QdAccount on Anvil.
+  # The server uses the Postgres store, so migrations and SQL paths run too.
+  api-integration:
+    needs: [typescript, go]
+    runs-on: ubuntu-latest
+    permissions: { contents: read }
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env: { POSTGRES_USER: qd, POSTGRES_PASSWORD: qd, POSTGRES_DB: qd }
+        ports: ["5432:5432"]
+        options: --health-cmd "pg_isready -U qd" --health-interval 5s --health-retries 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 24 }
+      - uses: actions/setup-go@v5
+        with: { go-version-file: services/wallet-api/go.mod, cache-dependency-path: services/wallet-api/go.sum }
+      - uses: foundry-rs/foundry-toolchain@v1
+      - run: corepack enable && pnpm install --frozen-lockfile
+      - name: Start Anvil and wallet-api (Postgres, shared wallets, DKG)
+        run: |
+          anvil --port 8546 --chain-id 31337 --silent &
+          cd services/wallet-api && CGO_ENABLED=0 go build -o /tmp/wallet-api ./cmd/wallet-api
+          # The relayer key is Anvil's public test account #1 (allow-listed in .gitleaks.toml).
+          APP_ENV=development STORE=postgres MIGRATE_ON_START=true \
+            DATABASE_URL=postgres://qd:qd@localhost:5432/qd?sslmode=disable \
+            HTTP_ADDR=127.0.0.1:8181 COOKIE_SECURE=false DEV_CREDENTIAL_RATE_BURST=500 \
+            ALLOWED_ORIGINS=http://localhost:3000 PRICE_PROVIDER=static \
+            ENABLE_SHARED_WALLETS=true ENABLE_DKG=true \
+            EVM_RPC_31337=anvil=http://127.0.0.1:8546 \
+            RELAYER_PRIVATE_KEY_31337=0x59c6995e998f97a5a0044966f0945389dc9e86dae88c7a8412f4603b6b78690d \
+            /tmp/wallet-api > /tmp/wallet-api.log 2>&1 &
+          for i in $(seq 1 60); do curl -sf http://127.0.0.1:8181/healthz >/dev/null && exit 0; sleep 1; done
+          echo "::error::wallet-api did not become healthy"; cat /tmp/wallet-api.log; exit 1
+      - name: HTTP integration tests
+        working-directory: packages/rpc
+        env:
+          QD_API_URL: http://127.0.0.1:8181
+          ANVIL_URL: http://127.0.0.1:8546
+        # Shared CI runners are slower than a workstation; tests with their own limit keep it.
+        run: pnpm exec vitest run --testTimeout=60000 test/*.integration.test.ts
+      - name: wallet-api log
+        if: failure()
+        run: tail -n 300 /tmp/wallet-api.log
+
   e2e:
     needs: [typescript, go]
     runs-on: ubuntu-latest
