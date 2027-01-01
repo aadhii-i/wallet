@@ -43,7 +43,11 @@ func (p *Pool) callOnce(ctx context.Context, method string, paramsJSON json.RawM
 	timeout := methodTimeout(method)
 	bg := isBackground(ctx)
 	var lastErr error
-	for _, prov := range p.candidates() {
+	cands := p.candidates()
+	for i, prov := range cands {
+		if i < len(cands)-1 && prov.skipsLogRange(method, paramsJSON) {
+			continue // this provider refuses ranges this wide; another one can serve it
+		}
 		if bg {
 			if err := prov.awaitBackgroundTurn(ctx); err != nil {
 				return nil, err

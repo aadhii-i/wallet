@@ -296,7 +296,11 @@ func (e *proxyReadError) Error() string { return e.Message }
 func (h *Handler) forwardReadOnce(ctx context.Context, pool *Pool, req rpcEnvelope) (*rpcEnvelope, error) {
 	timeout := methodTimeout(req.Method)
 	var lastErr error
-	for _, prov := range pool.candidates() {
+	cands := pool.candidates()
+	for i, prov := range cands {
+		if i < len(cands)-1 && prov.skipsLogRange(req.Method, req.Params) {
+			continue // this provider refuses ranges this wide; another one can serve it
+		}
 		resp, err := prov.call(ctx, pool.chainLabel(), req, timeout)
 		if err != nil {
 			lastErr = err

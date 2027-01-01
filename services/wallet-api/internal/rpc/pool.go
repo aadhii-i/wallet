@@ -6,10 +6,13 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"net/http"
 	"net/url"
+	"regexp"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -64,6 +67,11 @@ type Provider struct {
 	bgLimiter     *rate.Limiter
 	cooldownUntil time.Time
 	cooldownStep  time.Duration
+
+	// logRangeCap is the widest eth_getLogs block range this provider said
+	// it accepts (0: none seen). Wider requests skip it when another
+	// provider can serve them: Alchemy's free tier, for one, accepts 10.
+	logRangeCap uint64
 }
 
 func newProvider(name, url string, logger *slog.Logger) *Provider {
@@ -102,8 +110,9 @@ var heavyClientMethods = map[string]struct{}{
 // Everything else (connection errors, non-2xx, decode failures, timeouts on
 // other methods) counts as before.
 func shouldCountAsProviderFailure(err error, method string) bool {
-	if errors.Is(err, context.Canceled) || IsRateLimited(err) {
-		return false
+	var lr *LogRangeError
+	if errors.Is(err, context.Canceled) || IsRateLimited(err) || errors.As(err, &lr) {
+		return false // a plan limit on log ranges is not an outage
 	}
 	if _, heavy := heavyClientMethods[method]; heavy && errors.Is(err, context.DeadlineExceeded) {
 		return false
@@ -259,13 +268,24 @@ func (p *Provider) call(ctx context.Context, chainIDLabel string, req rpcEnvelop
 		return nil, &RateLimitedError{Provider: p.Name, RetryAfter: retryAfter}
 	}
 	if resp.StatusCode >= 300 {
+		// Providers explain a refusal in a JSON-RPC error body (Alchemy answers
+		// an over-wide eth_getLogs with HTTP 400 and the range it accepts).
+		msg := p.upstreamMessage(resp.Body)
+		if n := p.noteLogRange(req.Method, msg); n > 0 {
+			metrics.RPCUpstreamErrors.WithLabelValues(chainIDLabel, p.Name, req.Method, "log_range").Inc()
+			return nil, &LogRangeError{Provider: p.Name, Cap: n, Message: msg}
+		}
 		metrics.RPCUpstreamErrors.WithLabelValues(chainIDLabel, p.Name, req.Method, "http_status").Inc()
 		p.logger.Error("rpc upstream returned non-2xx",
 			slog.String("provider", p.Name),
 			slog.String("chain_id", chainIDLabel),
 			slog.String("method", req.Method),
 			slog.Int("status", resp.StatusCode),
+			slog.String("message", msg),
 		)
+		if msg != "" {
+			return nil, fmt.Errorf("rpc: provider %s returned HTTP %d: %s", p.Name, resp.StatusCode, msg)
+		}
 		return nil, fmt.Errorf("rpc: provider %s returned HTTP %d", p.Name, resp.StatusCode)
 	}
 	var out rpcEnvelope
@@ -273,7 +293,107 @@ func (p *Provider) call(ctx context.Context, chainIDLabel string, req rpcEnvelop
 		metrics.RPCUpstreamErrors.WithLabelValues(chainIDLabel, p.Name, req.Method, "decode").Inc()
 		return nil, fmt.Errorf("rpc: provider %s: decode response: %w", p.Name, err)
 	}
+	if out.Error != nil {
+		p.noteLogRange(req.Method, out.Error.Message) // some providers refuse with HTTP 200
+	}
 	return &out, nil
+}
+
+// LogRangeError: the provider refused an eth_getLogs range wider than Cap.
+// The message is the provider's own (it names the range it accepts), so a
+// caller that has no other provider can shrink its range and retry.
+type LogRangeError struct {
+	Provider string
+	Cap      uint64
+	Message  string
+}
+
+func (e *LogRangeError) Error() string {
+	return fmt.Sprintf("rpc: provider %s accepts eth_getLogs ranges of at most %d blocks: %s", e.Provider, e.Cap, e.Message)
+}
+
+// logRangeRE matches how providers state their eth_getLogs range limit
+// ("up to a 10 block range", "block range limit 2000", "maximum range of 1000").
+var logRangeRE = regexp.MustCompile(`(?i)(\d+)[ -]block range|block range (?:of |limit (?:is |of )?)?(\d+)|max(?:imum)? (?:block )?range (?:of |is )?(\d+)`)
+
+func statedLogRange(msg string) uint64 {
+	m := logRangeRE.FindStringSubmatch(msg)
+	for _, g := range m[min(1, len(m)):] {
+		if n, err := strconv.ParseUint(g, 10, 64); err == nil && n > 0 {
+			return n
+		}
+	}
+	return 0
+}
+
+// noteLogRange records the range a provider stated for eth_getLogs and
+// returns it (0 when msg states none). It warns once per new limit.
+func (p *Provider) noteLogRange(method, msg string) uint64 {
+	if method != "eth_getLogs" {
+		return 0
+	}
+	n := statedLogRange(msg)
+	if n == 0 {
+		return 0
+	}
+	p.mu.Lock()
+	changed := p.logRangeCap != n
+	p.logRangeCap = n
+	p.mu.Unlock()
+	if changed {
+		p.logger.Warn("rpc provider caps eth_getLogs ranges; wider requests go to the next provider",
+			slog.String("provider", p.Name), slog.Uint64("max_blocks", n))
+	}
+	return n
+}
+
+// skipsLogRange reports whether an eth_getLogs request spans more blocks than
+// this provider accepts (so it should go to another provider first).
+func (p *Provider) skipsLogRange(method string, params json.RawMessage) bool {
+	if method != "eth_getLogs" {
+		return false
+	}
+	p.mu.Lock()
+	limit := p.logRangeCap
+	p.mu.Unlock()
+	if limit == 0 {
+		return false
+	}
+	var arr []struct {
+		FromBlock string `json:"fromBlock"`
+		ToBlock   string `json:"toBlock"`
+	}
+	if err := json.Unmarshal(params, &arr); err != nil || len(arr) != 1 {
+		return false
+	}
+	from, ok1 := parseHexBlock(arr[0].FromBlock)
+	to, ok2 := parseHexBlock(arr[0].ToBlock)
+	return ok1 && ok2 && to >= from && to-from+1 > limit
+}
+
+// upstreamMessage reads a provider's JSON-RPC error message from an error
+// response, without the provider URL (which can carry an API key), capped.
+func (p *Provider) upstreamMessage(body io.Reader) string {
+	raw, _ := io.ReadAll(io.LimitReader(body, 16<<10))
+	var env struct {
+		Error *struct {
+			Message string `json:"message"`
+		} `json:"error"`
+	}
+	if json.Unmarshal(raw, &env) != nil || env.Error == nil {
+		return ""
+	}
+	msg := env.Error.Message
+	if p.URL != "" {
+		msg = strings.ReplaceAll(msg, p.URL, "[provider]")
+		if u, err := url.Parse(p.URL); err == nil && len(u.Path) > 1 {
+			msg = strings.ReplaceAll(msg, u.Path, "[provider]")
+		}
+	}
+	if len(msg) > 300 {
+		msg = msg[:300]
+	}
+	return msg
 }
 
 // Pool manages the ordered set of providers for one chain.
