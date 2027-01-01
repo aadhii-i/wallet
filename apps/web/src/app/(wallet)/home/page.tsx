@@ -59,12 +59,12 @@ export default function HomePage() {
             <Wallet size={23} />
           </span>
           <div className="min-w-0 flex-1">
-            <h2 className="font-semibold">Set up your Hedera account</h2>
+            <h2 className="font-semibold">Fund your Hedera account</h2>
             <p className="mt-1 text-sm text-muted">
-              Create a new account or link an existing one for {account?.name} on {network.name} to send and receive HBAR.
+              Open your receive address and fund it on {network.name}. The account appears after the funding transfer is confirmed.
             </p>
           </div>
-          <Button onClick={() => setReceive(true)} className="shrink-0">Create or link account</Button>
+          <Button onClick={() => setReceive(true)} className="shrink-0">Show receive address</Button>
         </section>
       )}
       <div className="mt-5 grid items-start gap-4 xl:grid-cols-[minmax(0,1.35fr)_minmax(0,1fr)] xl:gap-6">

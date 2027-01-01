@@ -263,6 +263,7 @@ export function withLinkedHederaAccount(
   accountId: string,
   chain: HederaChain = 'testnet',
 ): Record<string, string> {
+  if (readLinkedHederaAccount(ids, hdIndex, chain)) return ids;
   return { ...ids, [chain === 'mainnet' ? `mainnet|${hdIndex}` : hdIndex]: accountId };
 }
 

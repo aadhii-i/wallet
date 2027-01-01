@@ -129,7 +129,7 @@ Go tests need a Go 1.x toolchain. Without one, run them in a container:
 
 ```bash
 MSYS_NO_PATHCONV=1 docker run --rm -v D:/wallet:/src -w /src/services/wallet-api \
-  golang:1-bookworm sh -c 'go vet ./... && go test ./...'
+  golang:1.26.12-bookworm sh -c 'go vet ./... && go test ./...'
 ```
 
 ## Security model

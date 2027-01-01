@@ -31,6 +31,13 @@ vi.mock('@/lib/store', () => {
   };
 });
 
+vi.mock('@/lib/use-hedera-personal-account', () => ({
+  useHederaPersonalAccount: (_chain: string, index: number) => {
+    const linkedId = store.hederaAccountIds[index];
+    return { linkedId, accountId: linkedId, state: linkedId ? 'linked' : 'awaiting-funding' };
+  },
+}));
+
 vi.mock('next/navigation', () => ({
   useRouter: () => ({ push: vi.fn(), back: vi.fn(), replace: vi.fn() }),
 }));
@@ -148,12 +155,12 @@ describe('HederaSendFlow rendering', () => {
     expect(html).toContain('placeholder="0.0.…"');
   });
 
-  it('explains how to link an account instead of rendering a blank page', () => {
+  it('explains how to fund an account instead of rendering a blank page', () => {
     store.hederaAccountIds = {};
 
     const html = render();
 
-    expect(html).toContain('No Hedera account linked');
+    expect(html).toContain('Awaiting HBAR funding');
     expect(html).toContain('Go to Home');
     expect(html).not.toContain('Recipient Account ID');
   });

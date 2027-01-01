@@ -7,6 +7,9 @@ import { ensureRecoveryEnrolled, getApi } from './api';
 import { backupEscrows } from './recovery';
 import { vault } from './vault-client';
 import { useMeta, useSession } from './store';
+import { readLinkedHederaAccount } from './hedera-link';
+import { hederaMirror } from './hedera-network';
+import { isValidHederaAccountId, verifyHederaAccountOwnership } from './hedera-transfer';
 
 /**
  * Best-effort registration of public wallet metadata with wallet-api (spec §14.5).
@@ -41,6 +44,7 @@ export async function syncWithBackend(): Promise<void> {
       }
       if (!remote) continue;
       useMeta.getState().setAccountApiId(acc.index, remote.id);
+      void restoreHederaLinks(remote, acc.index, acc.address);
 
       // --- EVM address registration ---
       const evmRegistered = remote.addresses.some((a) => a.address.toLowerCase() === acc.address.toLowerCase());
@@ -57,6 +61,27 @@ export async function syncWithBackend(): Promise<void> {
     void backupEscrows(); // ADR 0025: keep the phrase-encrypted escrows current
   } catch {
     useSession.getState().set({ apiOnline: false });
+  }
+}
+
+async function restoreHederaLinks(remote: ApiAccount, index: number, walletAddress: string) {
+  for (const chain of ['testnet', 'mainnet'] as const) {
+    if (readLinkedHederaAccount(useMeta.getState().hederaAccountIds, index, chain)) continue;
+    const candidates = new Set(remote.addresses
+      .filter(a => a.networkFamily === 'hedera' && (a.network ?? 'testnet') === chain)
+      .map(a => a.hederaAccountId ?? a.address)
+      .filter(isValidHederaAccountId));
+    if (candidates.size !== 1) continue;
+    const [accountId] = candidates;
+    try {
+      const { publicKey } = await vault.call('hederaPublicKey', { index });
+      await verifyHederaAccountOwnership(accountId!, publicKey, hederaMirror(chain), { attempts: 1 });
+      const meta = useMeta.getState();
+      if (meta.walletApiId === remote.walletId && meta.accounts.some(a => a.index === index && a.address === walletAddress))
+        meta.setHederaAccountId(index, accountId!, chain);
+    } catch {
+      // Explicit linking remains available for a stale or ambiguous remote record.
+    }
   }
 }
 

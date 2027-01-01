@@ -25,7 +25,8 @@ ENV NEXT_PUBLIC_API_URL= \
 RUN pnpm --filter @qd/web build && test -f apps/web/out/_headers
 
 # ---- api ---------------------------------------------------------------------
-FROM golang:1-bookworm AS api
+FROM golang:1.26.12-bookworm AS api
+ENV GOTOOLCHAIN=local
 WORKDIR /src
 COPY services/wallet-api/go.mod services/wallet-api/go.sum ./
 RUN go mod download

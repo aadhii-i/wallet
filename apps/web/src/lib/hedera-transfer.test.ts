@@ -4,7 +4,6 @@ import {
   hbarDisplayToTinybars,
   isValidHederaAccountId,
   buildAndSubmitHbarTransfer,
-  buildAndSubmitHederaAccountCreate,
   getHederaAccountBalance,
   getHederaAccountKey,
   hederaTransactionExplorerUrl,
@@ -149,7 +148,7 @@ describe('buildAndSubmitHbarTransfer input validation', () => {
   it('throws on invalid toAccountId', async () => {
     await expect(
       buildAndSubmitHbarTransfer({ ...baseParams, toAccountId: 'invalid' }),
-    ).rejects.toThrow('Invalid toAccountId');
+    ).rejects.toThrow('Invalid Hedera recipient');
   });
 
   it('throws when fromAccountId equals toAccountId', async () => {
@@ -195,38 +194,6 @@ describe('explorer URL helpers', () => {
     expect(hederaAccountExplorerUrl('0.0.11473349')).toBe(
       'https://hashscan.io/testnet/account/0.0.11473349',
     );
-  });
-});
-
-// ---------------------------------------------------------------------------
-// buildAndSubmitHederaAccountCreate input validation (no worker / no network)
-// ---------------------------------------------------------------------------
-
-describe('buildAndSubmitHederaAccountCreate input validation', () => {
-  const baseParams = {
-    walletPublicKeyHex: '02' + 'a'.repeat(64),
-    payerAccountId: '0.0.11285881',
-    payerPrivateKeyHex: 'a'.repeat(64),
-    hdIndex: 0,
-    accountApiId: 'account-api-id',
-  };
-
-  it('throws on invalid payerAccountId before any network call', async () => {
-    await expect(
-      buildAndSubmitHederaAccountCreate({ ...baseParams, payerAccountId: 'not-an-id' }),
-    ).rejects.toThrow('Invalid payerAccountId');
-  });
-
-  it('throws on an invalid wallet public key', async () => {
-    await expect(
-      buildAndSubmitHederaAccountCreate({ ...baseParams, walletPublicKeyHex: 'abc' }),
-    ).rejects.toThrow('Invalid wallet public key');
-  });
-
-  it('throws on a negative initial balance', async () => {
-    await expect(
-      buildAndSubmitHederaAccountCreate({ ...baseParams, initialBalanceTinybars: -1n }),
-    ).rejects.toThrow('initialBalanceTinybars must not be negative');
   });
 });
 
@@ -285,7 +252,7 @@ describe('getHederaAccountBalance', () => {
     });
   });
 
-  it('defaults to zero when the nested balance is missing', async () => {
+  it('rejects a missing balance instead of showing zero', async () => {
     vi.stubGlobal(
       'fetch',
       vi.fn().mockResolvedValue(
@@ -296,13 +263,10 @@ describe('getHederaAccountBalance', () => {
       ),
     );
 
-    await expect(getHederaAccountBalance(ACCOUNT, MIRROR)).resolves.toEqual({
-      tinybars: 0n,
-      hbar: '0.00000000',
-    });
+    await expect(getHederaAccountBalance(ACCOUNT, MIRROR)).rejects.toThrow('Hedera balance is not available');
   });
 
-  it('defaults to zero for a malformed balance object', async () => {
+  it('rejects a malformed balance instead of showing zero', async () => {
     vi.stubGlobal(
       'fetch',
       vi.fn().mockResolvedValue(
@@ -314,10 +278,7 @@ describe('getHederaAccountBalance', () => {
       ),
     );
 
-    await expect(getHederaAccountBalance(ACCOUNT, MIRROR)).resolves.toEqual({
-      tinybars: 0n,
-      hbar: '0.00000000',
-    });
+    await expect(getHederaAccountBalance(ACCOUNT, MIRROR)).rejects.toThrow('Hedera balance is not available');
   });
 
   it('rejects a non-OK mirror response instead of reporting a balance', async () => {

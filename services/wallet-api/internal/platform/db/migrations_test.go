@@ -58,6 +58,30 @@ func seedMigrationAddress(t *testing.T, db *sql.DB) {
 	}
 }
 
+func assertFullUpgradeIncludingAddressNetworks(t *testing.T, db *sql.DB) {
+	t.Helper()
+	available, err := goose.CollectMigrations(".", 0, goose.MaxVersion)
+	if err != nil {
+		t.Fatal(err)
+	}
+	latest, err := available.Last()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var version int64
+	var addressNetworksApplied bool
+	if err := db.QueryRow(`SELECT max(version_id), coalesce(bool_or(version_id = 19), false)
+		FROM goose_db_version WHERE is_applied`).Scan(&version, &addressNetworksApplied); err != nil {
+		t.Fatal(err)
+	}
+	if version != latest.Version {
+		t.Fatalf("migration version %d, want %d", version, latest.Version)
+	}
+	if !addressNetworksApplied {
+		t.Fatal("address networks migration 19 was not applied")
+	}
+}
+
 func TestRecovery18AndAddressNetworks19Coexist(t *testing.T) {
 	db, dsn := migrationFixture(t)
 	if err := goose.UpTo(db, ".", 17); err != nil {
@@ -67,10 +91,7 @@ func TestRecovery18AndAddressNetworks19Coexist(t *testing.T) {
 	if err := Migrate(dsn); err != nil {
 		t.Fatal(err)
 	}
-	var version int64
-	if err := db.QueryRow(`SELECT max(version_id) FROM goose_db_version WHERE is_applied`).Scan(&version); err != nil || version != 19 {
-		t.Fatalf("migration version %d: %v", version, err)
-	}
+	assertFullUpgradeIncludingAddressNetworks(t, db)
 	var network string
 	if err := db.QueryRow(`SELECT network FROM addresses WHERE address='0.0.123'`).Scan(&network); err != nil || network != "testnet" {
 		t.Fatalf("backfill %q: %v", network, err)
@@ -98,6 +119,7 @@ func TestRecovery18AndAddressNetworks19Coexist(t *testing.T) {
 	if err := Migrate(dsn); err != nil {
 		t.Fatal(err)
 	}
+	assertFullUpgradeIncludingAddressNetworks(t, db)
 }
 
 func TestLegacyAddressMigration18StopsWithoutAlteringData(t *testing.T) {
@@ -136,10 +158,7 @@ func TestUpgradeFromMainRecovery18(t *testing.T) {
 	if err := Migrate(dsn); err != nil {
 		t.Fatal(err)
 	}
-	var version int64
-	if err := db.QueryRow("SELECT max(version_id) FROM goose_db_version WHERE is_applied").Scan(&version); err != nil || version != 19 {
-		t.Fatalf("version %d: %v", version, err)
-	}
+	assertFullUpgradeIncludingAddressNetworks(t, db)
 	var count int
 	if err := db.QueryRow("SELECT count(*) FROM addresses WHERE address='0.0.123' AND network='testnet'").Scan(&count); err != nil || count != 1 {
 		t.Fatalf("address count %d: %v", count, err)

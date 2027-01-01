@@ -91,13 +91,22 @@ test('asset inspection, focused payment review, desktop space and Hedera guidanc
   await page.screenshot({ path: info.outputPath('payment-review.png') });
   await page.getByRole('button', { name: 'Reject', exact: true }).click();
   await page.getByRole('button', { name: /Network: / }).click();
-  await page.getByRole('option', { name: /^Hedera HBAR$/ }).click();
+  let funded = false;
+  await page.route(/^https:\/\/testnet\.mirrornode\.hedera\.com\/api\/v1\/accounts\//, (route) => {
+    const address = new URL(route.request().url()).pathname.split('/').pop();
+    if (!funded || !address?.startsWith('0x')) return route.fulfill({ status: 404, json: {} });
+    return route.fulfill({
+      json: { account: '0.0.1234', evm_address: address, deleted: false, key: null },
+    });
+  });
+  await page.getByRole('option', { name: /^Hedera Testnet/ }).click();
   await expect(page.getByRole('region', { name: 'Hedera account setup' })).toBeVisible();
-  await page.getByRole('button', { name: 'Create or link account', exact: true }).click();
-  await expect(page.getByLabel('Account ID', { exact: true })).toBeVisible();
-  await expect(page.getByPlaceholder('Payer private key', { exact: true })).not.toBeVisible();
-  await page.getByText('Create a new Hedera account', { exact: true }).click();
-  await expect(page.getByPlaceholder('Payer private key', { exact: true })).toBeVisible();
+  await page.getByRole('button', { name: 'Show receive address', exact: true }).click();
+  await expect(page.getByRole('img', { name: /^QR code for 0x[0-9a-f]{40}$/ })).toBeVisible();
+  await expect(page.getByText(/^Awaiting funding/)).toBeVisible();
+  await expect(page.getByPlaceholder('Payer private key', { exact: true })).toHaveCount(0);
+  funded = true;
+  await expect(page.getByText(/^Funding confirmed · 0\.0\.1234/)).toBeVisible();
   await page.getByRole('button', { name: 'Close', exact: true }).click();
   await navigate(page, 'Settings');
   await expect(page.getByRole('link', { name: /Password, backups & devices/ })).toBeVisible();

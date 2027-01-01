@@ -94,8 +94,8 @@ export function canSpendHbar(amountTinybars: bigint, balanceTinybars: bigint): b
 export function validateHederaRecipient(input: string, fromAccountId: string): string | null {
   const trimmed = input.trim();
   if (!trimmed) return null;
-  if (!validateHederaAccountId(trimmed)) {
-    return 'Enter a valid Hedera Account ID (e.g. 0.0.12345)';
+  if (!validateHederaAccountId(trimmed) && !/^0x[\da-f]{40}$/i.test(trimmed)) {
+    return 'Enter a valid Hedera Account ID or 0x receive address';
   }
   if (trimmed === fromAccountId) return 'Cannot send to your own account';
   return null;

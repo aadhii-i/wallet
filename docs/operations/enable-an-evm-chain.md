@@ -68,7 +68,7 @@ Checklist:
 corepack enable && corepack pnpm@9.15.0 -r typecheck
 corepack pnpm@9.15.0 -r test
 MSYS_NO_PATHCONV=1 docker run --rm -v D:/wallet:/src -w /src/services/wallet-api \
-  golang:1-bookworm sh -c 'go vet ./... && gofmt -l internal cmd && go test ./...'
+  golang:1.26.12-bookworm sh -c 'go vet ./... && gofmt -l internal cmd && go test ./...'
 ```
 
 `make test-go` is the documented path; the container form above is what to use when Go is not installed on the host. `MSYS_NO_PATHCONV=1` stops Git Bash from rewriting the `/src` paths.
@@ -78,7 +78,7 @@ On a host whose Docker DNS is unreliable, module downloads fail with `lookup pro
 ```bash
 MSYS_NO_PATHCONV=1 docker run --rm --dns 8.8.8.8 --dns 1.1.1.1 \
   -v D:/wallet:/src -v qd-gomod:/go/pkg/mod -w /src/services/wallet-api \
-  golang:1-bookworm sh -c 'go mod download && go vet ./... && go test ./...'
+  golang:1.26.12-bookworm sh -c 'go mod download && go vet ./... && go test ./...'
 ```
 
 `gofmt -l` on a Windows checkout lists files whose *worktree* copy is CRLF (`cmd/wallet-api/main.go`, `cmd/wallet-api/chainclient.go`) even though the committed blobs are LF. That is the checkout, not a formatting defect: confirm with `git ls-files --eol <file>` before reformatting, because converting them to LF rewrites every line of the diff.
