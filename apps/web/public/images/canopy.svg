@@ -1,0 +1,27 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 450 320" fill="none">
+  <defs>
+    <linearGradient id="leaf" x2="0.6" y2="1">
+      <stop stop-color="#4c9168"/><stop offset=".6" stop-color="#23644c"/><stop offset="1" stop-color="#0e392d"/>
+    </linearGradient>
+    <g id="sprig">
+      <path d="M0 0 Q-62 -101 18 -210 Q79 -110 0 0" fill="url(#leaf)"/>
+      <path d="M0 0 Q-62 -101 18 -210 Q3 -159 0 0" fill="#052a20" opacity=".38"/>
+      <path d="M0 0 Q-3 -114 18 -207 M1 -56 Q24 -73 34 -99 M3 -92 Q23 -109 35 -135 M7 -127 Q25 -144 29 -164 M1 -69 Q-16 -85 -25 -114 M4 -105 Q-12 -125 -13 -142" stroke="#9ccea0" opacity=".32" stroke-linecap="round" stroke-width="1.6"/>
+    </g>
+  </defs>
+  <g opacity=".54">
+    <use href="#sprig" transform="translate(14 356) rotate(15) scale(1.52)"/>
+    <use href="#sprig" transform="translate(32 356) rotate(45) scale(1.28)"/>
+    <use href="#sprig" transform="translate(188 355) rotate(42) scale(1.15)"/>
+    <use href="#sprig" transform="translate(256 335) rotate(64) scale(.86)"/>
+  </g>
+  <use href="#sprig" transform="translate(132 353) rotate(-34) scale(1.4)"/>
+  <use href="#sprig" transform="translate(195 366) rotate(14) scale(.92)"/>
+  <use href="#sprig" transform="translate(70 318) rotate(60) scale(1.15)"/>
+  <use href="#sprig" transform="translate(215 337) rotate(61) scale(.8)"/>
+  <g fill="#a1db99">
+    <circle cx="228" cy="112" r="2"/><circle cx="34" cy="56" r="3"/>
+    <circle cx="364" cy="197" r="1.8"/><circle cx="302" cy="164" r="2.1"/>
+    <circle cx="126" cy="33" r="1.5"/>
+  </g>
+</svg>

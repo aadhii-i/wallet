@@ -11,7 +11,9 @@ import { PasswordRecoveryError, loginWithPassword } from '@/lib/password-recover
 import { useMeta, useSession, toast } from '@/lib/store';
 import { reportEvent } from '@/lib/sync';
 import { Button } from '@/components/ui/button';
-import { OnboardingFrame, PasswordInput, TextInput } from '@/features/onboarding/shared';
+import { AuthFrame } from '@/features/auth/auth-frame';
+import { ArrowRight } from 'lucide-react';
+import { PasswordInput, TextInput } from '@/features/onboarding/shared';
 import { t } from '@/components/ui/motion';
 
 /**
@@ -72,33 +74,32 @@ export default function PasswordLogin() {
   };
 
   return (
-    <OnboardingFrame>
+    <AuthFrame>
       <motion.form
         initial={{ opacity: 0, y: 12 }}
         animate={{ opacity: 1, y: 0 }}
         transition={t.base}
-        className="flex flex-1 flex-col"
         onSubmit={(e) => {
           e.preventDefault();
           if (username.trim() && pw) void submit();
         }}
       >
-        <h1 className="text-2xl font-bold">Log in with password</h1>
-        <p className="mb-6 mt-1 text-muted">Use the username and password you set for your wallet. Your password never leaves this device.</p>
+        <h1>Log in with <br /><span>password</span></h1>
+        <p className="text-muted">Enter your Chamelo username and password to restore your wallet on this device.</p>
         <TextInput id="username" label="Username" value={username} onChange={setUsername} autoFocus />
         <PasswordInput id="pw" label="Password" value={pw} onChange={setPw} autoComplete="current-password" />
         <p className="min-h-5 text-sm text-danger" role="alert" aria-live="polite">
           {error}
         </p>
-        <Link href="/onboarding/import" className="mt-2 self-start text-sm font-medium text-primary hover:underline">
-          Forgot password? Use your recovery phrase
-        </Link>
-        <div className="mt-auto pt-8">
+        <div className="mt-2">
           <Button type="submit" block size="lg" disabled={!username.trim() || !pw} loading={!!busy} loadingText={busy ?? undefined}>
-            Log in
+            Log in <ArrowRight size={18} aria-hidden />
           </Button>
         </div>
+        <Link href="/onboarding/import" className="mt-3 text-sm font-medium text-primary hover:underline">
+          Forgot password? Use your recovery phrase
+        </Link>
       </motion.form>
-    </OnboardingFrame>
+    </AuthFrame>
   );
 }

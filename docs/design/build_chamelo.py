@@ -6,6 +6,7 @@ wink study. The other views guide the depth of the muzzle and scalloped crest.
 from math import cos, sin, pi, sqrt, exp, hypot
 from pathlib import Path
 
+import sys
 import bpy
 from mathutils import Vector
 
@@ -28,7 +29,8 @@ scene.collection.objects.link(rig)
 bpy.context.view_layer.objects.active = rig
 rig.select_set(True)
 bpy.ops.object.mode_set(mode='EDIT')
-eye = (442, 261, 119)
+# Recess the tracking eye so its sclera stays behind the outer fold on turns.
+eye = (442, 261, 110)
 eth = (129, 261, 119)
 for name, pos in [('Head', (280, 307, 0)), ('Gaze', eye), ('Ether', eth),
                   ('UpperLid', eth), ('LowerLid', eth)]:
@@ -167,12 +169,28 @@ def socket(u, v):
     if v > .69:
         px = cx + 66*cos(angle)
         py = cy + 75*sin(angle)
+    if center == eye:
+        # Ease the rim over the globe, slightly farther at the upper lid.
+        # Keep its original UVs so the shaded edge follows the new aperture.
+        if v < .25:
+            blend = (1 - v/.25)**2
+            px = cx + (57.5 + 5.5 * (1-blend)) * cos(angle)
+            py += (cy + 56.5*sin(angle) - py)*blend
+        rim = bell(v/.16)
+        x -= 2*cos(angle)*rim
+        y += (1.2 - 5*sin(angle))*rim
+        z -= 9*bell(v/.065)
     return (x,y,z), (px,py)
 
 
 def globe(u, v):
     a, b = tau*(u-.5), pi*(v-.5)
     x, y, z = 59*cos(b)*sin(a), 59*sin(b), 59*cos(b)*cos(a)
+    if center == eye:
+        # Keep the soft ivory-to-shadow gradient fixed to the socket as the pupil moves.
+        r = hypot(x, y)
+        shade = min(53, 31 + 22*(r/51)**3 + y*.08)
+        return (cx+x, cy+y, cz+z), (cx-shade, cy)
     # Extend the ivory part of the eye around the sides, behind the folds.
     k = min(1, 51/max(.1,hypot(x,y)))
     return (cx+x,cy+y,cz+z), (cx+x*k,cy+y*k)
@@ -181,7 +199,23 @@ def globe(u, v):
 for center, control in [(eye,'Gaze'), (eth,'Ether')]:
     cx, cy, cz = center
     grid(socket, 84, 44)
-    grid(globe, 64, 40, control)
+    if center == eye:
+        grid(globe, 64, 40)
+    else:
+        grid(globe, 64, 40, control)
+
+
+def pupil(u, v):
+    # A close-fitting spherical cap lets the gaze move without carrying
+    # the highlight along the outer rim of the eye.
+    a = tau*u
+    dx = 24.3*v*cos(a)
+    dy = 25.5*v*sin(a)
+    x, y = dx-2.5, dy-2
+    return (eye[0]+x, eye[1]+y, eye[2]+sqrt(59.45**2-x*x-y*y)), (eye[0]+x,eye[1]+y)
+
+
+grid(pupil, 48, 12, 'Gaze')
 
 
 # The two shells close on the same plane, just below the centre of the eye.
@@ -248,18 +282,20 @@ bpy.ops.export_scene.gltf(filepath=str(public/'models/chamelo.glb'), export_form
                           export_image_format='JPEG', export_jpeg_quality=96,
                           export_yup=True, export_force_sampling=True)
 
-# Render matching transparent stills for the loading state and small marks.
-scene.render.image_settings.file_format = 'WEBP'
-scene.render.image_settings.quality = 96
-for frame, name in [(1, 'portrait'), (42, 'wink')]:
-    scene.frame_set(frame)
-    scene.render.filepath = str(public / f'images/chamelo-{name}.webp')
-    bpy.ops.render.render(write_still=True)
+# Keep the independent Meet Chamelo portrait and icon unless explicitly requested.
+if '--stills' in sys.argv:
+    # Render matching transparent stills for the loading state and small marks.
+    scene.render.image_settings.file_format = 'WEBP'
+    scene.render.image_settings.quality = 96
+    for frame, name in [(1, 'portrait'), (42, 'wink')]:
+        scene.frame_set(frame)
+        scene.render.filepath = str(public / f'images/chamelo-{name}.webp')
+        bpy.ops.render.render(write_still=True)
 
-# Archive the optional 3D icon with the model, separate from the 2D app logo.
-scene.frame_set(1)
-scene.render.resolution_x = scene.render.resolution_y = 128
-camera.data.ortho_scale = 486/scale
-scene.render.image_settings.file_format = 'PNG'
-scene.render.filepath = str(design / 'chamelo-3d-icon.png')
-bpy.ops.render.render(write_still=True)
+    # Archive the optional 3D icon with the model, separate from the 2D app logo.
+    scene.frame_set(1)
+    scene.render.resolution_x = scene.render.resolution_y = 128
+    camera.data.ortho_scale = 486/scale
+    scene.render.image_settings.file_format = 'PNG'
+    scene.render.filepath = str(design / 'chamelo-3d-icon.png')
+    bpy.ops.render.render(write_still=True)

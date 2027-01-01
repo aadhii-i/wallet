@@ -12,31 +12,14 @@ type Props = {
   onReady: (ready: boolean) => void;
 };
 
-function Character({ target, active, onReady }: Props) {
-  const { scene, animations } = useLoader(GLTFLoader, '/models/chamelo.glb?v=2', loader => {
+export function useChameloRig(onReady: Props['onReady']) {
+  const { scene, animations } = useLoader(GLTFLoader, '/models/chamelo.glb?v=3', loader => {
     // Embedded images are allowed by img-src. Avoid fetching blob URLs via connect-src.
     loader.register(parser => {
       parser.textureLoader = new TextureLoader(parser.options.manager);
       return { name: 'ChameloImageLoader' };
     });
   });
-  const rig = useMemo(() => {
-    const model = clone(scene);
-    const bone = (name: string) => {
-      const node = model.getObjectByName(name);
-      if (!node) throw new Error(`Missing Chamelo bone: ${name}`);
-      return node;
-    };
-    const mixer = new AnimationMixer(model);
-    const clip = AnimationClip.findByName(animations, 'Ethereum wink');
-    if (!clip) throw new Error('Missing Ethereum wink animation');
-    // Blender also exports static tracks. Only the lids should override the cursor rig.
-    const lids = clip.tracks.filter(track => /^(Upper|Lower)Lid\.quaternion$/.test(track.name));
-    mixer.clipAction(new AnimationClip(clip.name, clip.duration, lids)).play();
-    return { model, mixer, head: bone('Head'), gaze: bone('Gaze'), ether: bone('Ether') };
-  }, [scene, animations]);
-  const time = useRef(0);
-  const wink = useRef(2.2);
   const canvas = useThree(state => state.gl.domElement);
 
   useEffect(() => {
@@ -51,6 +34,27 @@ function Character({ target, active, onReady }: Props) {
     };
   }, [canvas, onReady]);
 
+  return useMemo(() => {
+    const model = clone(scene);
+    const bone = (name: string) => {
+      const node = model.getObjectByName(name);
+      if (!node) throw new Error(`Missing Chamelo bone: ${name}`);
+      return node;
+    };
+    const mixer = new AnimationMixer(model);
+    const clip = AnimationClip.findByName(animations, 'Ethereum wink');
+    if (!clip) throw new Error('Missing Ethereum wink animation');
+    // Blender also exports static tracks. Only the lids should override the cursor rig.
+    const lids = clip.tracks.filter(track => /^(Upper|Lower)Lid\.quaternion$/.test(track.name));
+    mixer.clipAction(new AnimationClip(clip.name, clip.duration, lids)).play();
+    return { model, mixer, head: bone('Head'), gaze: bone('Gaze'), ether: bone('Ether') };
+  }, [scene, animations]);
+}
+
+function Character({ target, active, onReady }: Props) {
+  const rig = useChameloRig(onReady);
+  const time = useRef(0);
+  const wink = useRef(2.2);
   useFrame((_, delta) => {
     const dt = Math.min(delta, 0.05);
     if (active) time.current += dt;
