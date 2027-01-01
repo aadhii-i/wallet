@@ -8,6 +8,7 @@ const mono = JetBrains_Mono({ subsets: ['latin'], variable: '--font-jetbrains', 
 
 export const metadata: Metadata = {
   title: 'Chamelo',
+  icons: { icon: '/images/chamelo-mark.svg' },
   description: 'Non-custodial multi-chain wallet',
   robots: { index: false, follow: false },
   referrer: 'no-referrer',

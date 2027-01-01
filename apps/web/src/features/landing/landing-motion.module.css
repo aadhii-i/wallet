@@ -217,7 +217,7 @@
   height: 40px;
   overflow: visible;
 }
-.storyTrack path {
+.storyTrack > svg path {
   fill: none;
   stroke: var(--landing-jade);
   stroke-width: 1;
@@ -246,6 +246,8 @@
   transition:
     border-color 0.3s,
     color 0.3s,
+    background-color 0.3s,
+    transform 0.3s,
     box-shadow 0.3s;
 }
 .stepNumber {
@@ -271,7 +273,16 @@
 .story[data-active-step='2'] [data-story-step='2'] .stepIcon {
   color: var(--landing-jade);
   border-color: var(--landing-jade);
-  box-shadow: 0 0 25px #b0ccba0c;
+  background-color: color-mix(in srgb, var(--landing-jade) 16%, var(--landing-panel));
+  box-shadow: 0 0 24px color-mix(in srgb, var(--landing-jade) 20%, transparent);
+  transform: scale(1.08);
+}
+
+.story[data-active-step='0'] [data-story-step='0'] .stepNumber,
+.story[data-active-step='1'] [data-story-step='1'] .stepNumber,
+.story[data-active-step='2'] [data-story-step='2'] .stepNumber {
+  color: var(--landing-jade);
+  font-weight: 700;
 }
 .storyNote {
   max-width: 650px;
@@ -351,7 +362,7 @@
     padding: 35px 0 40px;
   }
   .story h2 {
-    font-size: 30px;
+    font-size: clamp(16px, 4.9vw, 30px);
   }
   .storyTrack {
     margin-top: 28px;
@@ -362,9 +373,26 @@
   .storyTrack ol {
     grid-template-columns: 1fr;
     text-align: left;
-    gap: 27px;
+    --step-gap: 27px;
+    gap: var(--step-gap);
+  }
+  .storyTrack li:not(:last-child)::before,
+  .storyTrack li:not(:last-child)::after {
+    content: '';
+    position: absolute;
+    top: 48px;
+    bottom: calc(-1 * var(--step-gap));
+    left: 23px;
+    width: 2px;
+    background: var(--landing-border);
+  }
+  .storyTrack li:not(:last-child)::after {
+    background: var(--landing-jade);
+    transform-origin: top;
+    transform: scaleY(var(--line-fill, 0));
   }
   .storyTrack li {
+    position: relative;
     display: grid;
     grid-template-columns: 48px 1fr;
     gap: 5px 17px;

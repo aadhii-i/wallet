@@ -1,0 +1,92 @@
+.scene {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 1;
+  perspective: 1400px;
+  pointer-events: none;
+}
+.head { height: 75%; }
+.head, .scene > picture { z-index: 1; }
+.head, .scene > picture {
+  position: absolute;
+  width: 75%;
+  left: 12.5%;
+  top: 11%;
+}
+.scene img { width: 100%; }
+.plane, .rotor, .anchor, .upright {
+  position: absolute;
+  transform-style: preserve-3d;
+}
+.plane {
+  --angle: -32deg;
+  --tilt: 54deg;
+  --period: 24s;
+  --offset: -1s;
+  inset: 4%;
+  transform: rotateZ(var(--angle)) rotateX(var(--tilt));
+}
+.plane:nth-of-type(2) {
+  --angle: 34deg;
+  --tilt: 49deg;
+  --period: 30s;
+  --offset: -3s;
+  inset: 7%;
+}
+.plane:nth-of-type(3) {
+  --angle: 86deg;
+  --tilt: 48deg;
+  --period: 36s;
+  --offset: -5s;
+  inset: 10%;
+}
+.plane::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border: 1.5px solid color-mix(in srgb, var(--landing-jade) 42%, transparent);
+  border-radius: 50%;
+}
+.rotor, .anchor {
+  animation: revolve var(--period) linear var(--offset) infinite;
+}
+.rotor, .upright { inset: 0; }
+.anchor {
+  width: 13%;
+  aspect-ratio: 1;
+  top: 43.5%;
+  left: 93.5%;
+  animation-direction: reverse;
+}
+.anchor + .anchor { left: -6.5%; }
+/* Undo the orbital plane's tilt so each face spins on its own axis. */
+.upright {
+  transform: rotateX(calc(-1 * var(--tilt))) rotateZ(calc(-1 * var(--angle)));
+}
+.coin {
+  --metal: #b3afff;
+  display: grid;
+  place-items: center;
+  height: 100%;
+  border-radius: 50%;
+  background: radial-gradient(circle at 30% 15%, #ffffff30, transparent 60%), #12201e;
+  color: var(--metal);
+  border: 1px solid;
+  box-shadow: inset 0 0 0 3px #ffffff12, 0 2px 0 #45665c, 0 5px 18px #07171055;
+  animation: spin 8s linear var(--offset) infinite;
+}
+.coin svg { width: 60%; height: 60%; }
+.anchor + .anchor .coin { --metal: #a0dbb8; animation-duration: 11s; animation-delay: -1.5s; }
+.plane:nth-of-type(2) .coin { --metal: #c99eff; }
+.plane:nth-of-type(2) .anchor + .anchor .coin { --metal: #84b7ff; }
+.plane:nth-of-type(3) .coin { --metal: #e2f2eb; }
+.plane:nth-of-type(3) .anchor + .anchor .coin { --metal: #80d2ed; }
+@keyframes revolve { to { transform: rotateZ(360deg); } }
+@keyframes spin {
+  0%, 38% { transform: rotateY(-12deg); }
+  62%, 100% { transform: rotateY(348deg); }
+}
+.scene[data-running='false'] * { animation-play-state: paused; }
+@media (prefers-reduced-motion: reduce) {
+  .scene * { animation-play-state: paused; }
+}

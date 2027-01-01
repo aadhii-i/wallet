@@ -1,29 +1,14 @@
 'use client';
 
 import dynamic from 'next/dynamic';
-import { Component, useEffect, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState } from 'react';
+import { SceneBoundary } from './scene-boundary';
 import styles from './landing-motion.module.css';
 
 const Scene = dynamic(() => import('./orbital-scene'), {
   ssr: false,
   loading: () => null,
 });
-
-class SceneBoundary extends Component<
-  { children: ReactNode; onFailure: () => void },
-  { failed: boolean }
-> {
-  override state = { failed: false };
-  static getDerivedStateFromError() {
-    return { failed: true };
-  }
-  override componentDidCatch() {
-    this.props.onFailure();
-  }
-  override render() {
-    return this.state.failed ? null : this.props.children;
-  }
-}
 
 /** The image remains under the canvas, including while the optional chunk loads. */
 export function SecurityScene({ enabled }: { enabled: boolean }) {
@@ -70,7 +55,7 @@ export function SecurityScene({ enabled }: { enabled: boolean }) {
       data-security-scene
     >
       <div className={styles.sceneFallback}>
-        <img src="/images/chamelo-static.webp" alt="" width="72" height="72" />
+        <img src="/images/chamelo-mark.svg" alt="" width="72" height="72" />
       </div>
       {enabled && loaded && !failed && (
         <SceneBoundary onFailure={() => setFailed(true)}>

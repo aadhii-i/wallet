@@ -382,3 +382,64 @@ test('tilt returns to rest and the animated sample dashboard keeps accessible ta
     tabs.getByRole('tab', { name: 'Individual wallet' }),
   ).toBeFocused();
 });
+
+test('landing demos show vote outcomes, network data and payment review feedback', async ({ page }) => {
+  await device(page, { noWebGL: true });
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await open(page);
+  const vote = (name: string) => page.getByRole('button', { name, exact: true }).click();
+  const result = page.locator('#approvals').getByRole('status');
+  await vote('Approve as Maya');
+  await vote('Reject as Sam');
+  await expect(result).toContainText('1 more needed');
+  await vote('Approve as Leo');
+  await expect(result).toContainText('Ready to sign');
+  await vote('Reset');
+  await vote('Reject as Leo');
+  await vote('Reject as Maya');
+  await expect(result).toContainText('Proposal rejected');
+
+  await vote('Bitcoin');
+  await expect(page.locator('#chains dl')).toContainText('Bitcoin Testnet4');
+  await vote('Base');
+  await expect(page.locator('#chains dl')).toContainText('84532');
+
+  const practice = page.locator('#practice');
+  const select = (name: RegExp) => practice.getByRole('button', { name }).click();
+  await select(/^Recipient/);
+  await expect(practice.getByRole('status')).toContainText('Try another row');
+  await expect(practice.getByRole('button', { name: 'Next example' })).toBeDisabled();
+  for (const field of [/^Amount/, /^Network/, /^Recipient/]) {
+    await select(field);
+    await select(/Next example|Practice again/);
+  }
+  await expect(practice.getByRole('status')).toHaveText('Which detail changed?');
+});
+
+test('compact signing story tracks both scroll directions and respects pause', async ({ page }) => {
+  await device(page, { noWebGL: true });
+  await page.setViewportSize({ width: 458, height: 609 });
+  await page.goto('/welcome');
+  const story = page.locator('[data-signing-story]');
+  const steps = story.locator('[data-story-step]');
+  const scrollToStep = async (index: number) => {
+    await steps.nth(index).evaluate(step => {
+      window.scrollBy(0, step.getBoundingClientRect().top - innerHeight / 2);
+    });
+    await expect(story).toHaveAttribute('data-active-step', String(index));
+  };
+  await expect(page.locator('[data-compact-motion]')).toHaveAttribute('data-compact-motion', 'true');
+  await scrollToStep(0);
+  await scrollToStep(1);
+  await scrollToStep(2);
+  await expect.poll(() => steps.first().evaluate(step =>
+    getComputedStyle(step).getPropertyValue('--line-fill'))).toBe('1');
+  await scrollToStep(0);
+  await page.getByRole('button', { name: 'Pause animations' }).click();
+  await expect(story).not.toHaveAttribute('data-active-step');
+  await page.getByRole('button', { name: 'Play animations' }).click();
+  await scrollToStep(1);
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await expect(story).not.toHaveAttribute('data-active-step');
+  await expect(page.locator('.pin-spacer')).toHaveCount(0);
+});

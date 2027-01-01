@@ -10,7 +10,7 @@ import { CanvasTexture, Group, MathUtils } from 'three';
 // Suspense. Audit model textures and avoid remote decoder/CDN requests.
 const badges = [
   { symbol: 'Ξ', colour: '#aaa3c6' },
-  { symbol: '₿', colour: '#c8b387' },
+  { symbol: '₿', colour: '#649779' },
   { symbol: 'ℏ', colour: '#adc9ba' },
   { symbol: 'B', colour: '#99aec9' },
   { symbol: 'A', colour: '#a3b9c6' },

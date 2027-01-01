@@ -6,7 +6,6 @@ import { Plus_Jakarta_Sans, Space_Mono, Syne } from 'next/font/google';
 import {
   ArrowRight,
   ArrowUpRight,
-  Check,
   ChevronDown,
   CircleHelp,
   Globe2,
@@ -23,8 +22,10 @@ import { ChameloMark, Logo } from '@/components/wallet/logo';
 import styles from './wallet-landing.module.css';
 import motionStyles from './landing-motion.module.css';
 import { TiltCard } from '@/components/ui/tilt-card';
+import { HeroOrbits } from './hero-orbits';
 import { SecurityScene } from './security-scene';
 import { DashboardDemo } from './dashboard-demo';
+import { ApprovalDemo, NetworkExplorer, PaymentPractice } from './wallet-explorer';
 import { ThresholdStory } from './threshold-story';
 import { useLandingMotion } from './motion-policy';
 import { useCompactMotion } from './use-compact-motion';
@@ -32,14 +33,6 @@ import { useLandingScroll } from './use-landing-scroll';
 import { LandingRouteTransition } from '@/components/landing-route-transition';
 import 'lenis/dist/lenis.css';
 
-const networks = [
-  'Ethereum',
-  'Base',
-  'Arbitrum',
-  'Polygon',
-  'Bitcoin',
-  'Hedera',
-];
 const display = Syne({ subsets: ['latin'], variable: '--landing-display' });
 const body = Plus_Jakarta_Sans({ subsets: ['latin'], variable: '--landing-body' });
 const mono = Space_Mono({ subsets: ['latin'], weight: '400', variable: '--landing-mono' });
@@ -80,7 +73,7 @@ export function WalletLanding({ preview = false }: { preview?: boolean }) {
               className={styles.brand}
               aria-label="Chamelo welcome"
             >
-              <Logo size={39} animated={animate} />
+              <Logo size={39} />
             </Link>
             <nav className={styles.desktopNav} aria-label="Main navigation">
               <a href="#features">Features</a>
@@ -195,9 +188,23 @@ export function WalletLanding({ preview = false }: { preview?: boolean }) {
                   <Globe2 size={15} /> In your browser. On your phone or laptop.
                 </span>
               </div>
-              <div className={styles.heroMark}>
-                <ChameloMark size={480} alt="" animated={animate} />
-              </div>
+              <HeroOrbits animate={animate} />
+            </section>
+            <section
+              className={styles.introduction}
+              aria-labelledby="chamelo-heading"
+              data-reveal
+            >
+              <ChameloMark size={108} alt="" animated={animate} />
+              <h2 id="chamelo-heading" data-reveal-item>
+                Meet Chamelo.<br />
+                Simple on the surface.<br />
+                <span>Strong underneath.</span>
+              </h2>
+              <p data-reveal-item>
+                Chamelo is your wallet’s chameleon. He changes his look, but
+                you always decide who can approve a payment.
+              </p>
             </section>
             <section
               id="features"
@@ -224,34 +231,8 @@ export function WalletLanding({ preview = false }: { preview?: boolean }) {
               <DashboardDemo enabled={animate} />
             </div>
             <ThresholdStory />
-            <section
-              id="chains"
-              className={styles.chains}
-              aria-labelledby="chains-heading"
-              data-reveal
-            >
-              <div>
-                <span className={styles.sectionLabel}>
-                  A little less switching
-                </span>
-                <h2 id="chains-heading">
-                  Different chains.
-                  <br /> The same home.
-                </h2>
-              </div>
-              <div className={styles.networks}>
-                {networks.map((name) => (
-                  <span key={name}>
-                    <Check size={14} />
-                    {name}
-                  </span>
-                ))}
-                <p>
-                  Network availability depends on wallet mode. Shared wallets
-                  currently use supported testnets.
-                </p>
-              </div>
-            </section>
+            <ApprovalDemo />
+            <NetworkExplorer />
             <section
               id="security"
               className={styles.security}
@@ -287,6 +268,7 @@ export function WalletLanding({ preview = false }: { preview?: boolean }) {
                 </details>
               </div>
             </section>
+            <PaymentPractice />
             <section
               id="learn"
               className={styles.learn}
@@ -334,9 +316,18 @@ export function WalletLanding({ preview = false }: { preview?: boolean }) {
                 </details>
               </div>
             </section>
+            <section className={styles.closing} aria-labelledby="closing-title" data-reveal>
+              <Logo size={74} withText={false} />
+              <h2 id="closing-title">Your wallet.<br /><span>Your move.</span></h2>
+              <Link href={enterHref} className={styles.primaryCta}>
+                {preview ? 'Open Chamelo' : 'Get started with Chamelo'}
+                <ArrowRight size={19} />
+              </Link>
+              <a className={styles.importLink} href="#approvals">Try a shared payment</a>
+            </section>
           </main>
           <footer className={styles.footer}>
-            <Logo size={26} animated={animate} />
+            <Logo size={26} />
             <p>Adapt to more. Stay in control.</p>
             <a href="#main-content">Back to top ↑</a>
           </footer>

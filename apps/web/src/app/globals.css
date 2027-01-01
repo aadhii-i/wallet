@@ -194,3 +194,18 @@ textarea:focus-visible {
 .chamelo-primary:hover {
   filter: brightness(0.94);
 }
+
+/* A second pose of the same rig for small marks and non-WebGL browsers. */
+@media (prefers-reduced-motion: no-preference) {
+  picture[data-blink='true']::after {
+    content: '';
+    position: absolute;
+    inset: 0;
+    background: url('/images/chamelo-wink.webp') center / contain no-repeat;
+    animation: ethereum-blink 5.4s ease-in-out infinite;
+  }
+  @keyframes ethereum-blink {
+    0%, 54%, 60%, 100% { clip-path: ellipse(10% 0% at 25.6% 33%); }
+    56%, 57% { clip-path: ellipse(10% 10% at 25.6% 43%); }
+  }
+}
